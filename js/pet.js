@@ -188,6 +188,19 @@ window.Pet = (function () {
     }
   }
 
+  /* 任务/挑战完成奖励喂养：不受每日一次限制，真正累计 feedCount 升级并同步另一半 */
+  function reward(silentToast) {
+    const pet = Store.d.pet || (Store.d.pet = {});
+    pet.fedDate = App.today();
+    pet.feedCount = (pet.feedCount || 0) + 1;
+    nextPetSeq();
+    Store.save();
+    paint();
+    pulse();
+    s3("petAction", ["feed"]);
+    if (!silentToast) App.toast("小团子吃到奖励草莓，成长 +1 ♥");
+  }
+
   function setSkin(skin) {
     if (SKINS.map(s => s.key).indexOf(skin) === -1) return;
     Store.d.pet.skin = skin;
@@ -310,7 +323,7 @@ window.Pet = (function () {
   }
 
   return {
-    init, paint, onAction,
+    init, paint, onAction, reward,
     sendGesture, playLocal, setSkin,
     _test: { SKINS, GESTURE_LABEL, nextPetSeq }
   };

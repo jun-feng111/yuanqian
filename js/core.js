@@ -78,8 +78,11 @@ window.App = (function () {
       b.className = "btn " + (a.primary ? "btn-primary" : "btn-ghost");
       b.textContent = a.label;
       b.onclick = () => {
+        if (typeof a.onClick === "function") {
+          const r = a.onClick({ close });
+          if (r === false) return; // 返回 false 表示表单校验未过，保留弹窗与输入内容
+        }
         close();
-        if (typeof a.onClick === "function") a.onClick();
       };
       foot.appendChild(b);
     });
@@ -149,14 +152,18 @@ window.App = (function () {
       const e = Store.d.entries.filter(x => x.date === t && x.who === who).slice(-1)[0];
       const name = who === "a" ? p.aName : p.bName;
       if (e) {
+        const voiceHtml = (e.audioId && window.Timeline && Timeline.voicePillHtml)
+          ? '<div class="slot-voice">' + Timeline.voicePillHtml(e.audioId, e.audioDur, "语音") + "</div>" : "";
         return '<div class="slot done"><span class="slot-who">' + esc(name) + "</span>" +
-          '<span class="slot-main">' + esc(e.mood || "") + " " + esc(e.text || "") + "</span></div>";
+          (e.text || e.mood ? '<span class="slot-main">' + esc(e.mood || "") + " " + esc(e.text || "") + "</span>" : '<span class="slot-main">留了一段声音给 TA</span>') +
+          voiceHtml + "</div>";
       }
       return '<div class="slot"><span class="slot-who">' + esc(name) + "</span>" +
         '<span class="slot-empty">今天还没留话</span></div>';
     }).join("");
 
     if (window.Pet) Pet.paint();
+    if (window.Connect) Connect.render();
     renderWeather();
   }
 
@@ -395,14 +402,32 @@ window.App = (function () {
       const modalEl = $("#modal");
       if (modalEl && !modalEl.hidden) return; // 弹层打开时不打断
       const active = document.activeElement;
-      const typingInSettings = currentView() === "settings" && active &&
-        (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
-      if (typingInSettings) {
+      const typingEl = active && (active.tagName === "TEXTAREA" ||
+        (active.tagName === "INPUT" && ["button", "submit", "checkbox", "radio"].indexOf(active.type) === -1));
+      if (typingEl) {
+        // 输入中不整体重绘当前表单页，避免光标跳走或正在填的内容闪动；首页与信号卡局部刷新
         renderHome();
+        const v = currentView();
+        if (v === "chess" || v === "box") refresh();
       } else {
         refresh();
       }
     });
+  }
+
+  function mySide() {
+    try {
+      const v = localStorage.getItem("weweb.chess.side");
+      return v === "b" ? "b" : "a";
+    } catch (e) { return "a"; }
+  }
+
+  function setMySide(side) {
+    if (side !== "a" && side !== "b") return;
+    try { localStorage.setItem("weweb.chess.side", side); } catch (e) {}
+    if (window.Chess && Chess.setMySide) Chess.setMySide(side);
+    if (window.Connect) Connect.render();
+    if (currentView() === "box" && window.Play) Play.render();
   }
 
   /* ---------- 启动 ---------- */
@@ -430,8 +455,8 @@ window.App = (function () {
       if (window.Box) Box.openToday();
     };
 
-    // 各模块初始化
-    ["Timeline", "Box", "Calm", "Wish", "Pet", "Chess"].forEach(k => {
+    // 各模块初始化（Connect/Play 自带幂等保护）
+    ["Timeline", "Box", "Calm", "Wish", "Pet", "Chess", "Connect", "Play"].forEach(k => {
       if (window[k] && typeof window[k].init === "function") window[k].init();
     });
 
@@ -484,6 +509,7 @@ window.App = (function () {
 
   return {
     $, $$, esc, pad, today, dayStr, parseDay, dayDiff, fmtDay, fmtDayWeek, fmtTime, uid, pick,
-    toast, modal, registerView, navigate, refresh, currentView, renderHome, renderWeather
+    toast, modal, registerView, navigate, refresh, currentView, renderHome, renderWeather,
+    mySide, setMySide
   };
 })();
