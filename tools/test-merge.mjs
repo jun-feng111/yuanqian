@@ -261,4 +261,48 @@ await test("飞行棋：两台手机同时点「做完了」，服务端结算�
   assert.equal(got.json.data.chess.turn, "b");
 });
 
+await test("宠物：toShared 保留皮肤与隔空动作白名单，过滤非法值", () => {
+  const out = M.toShared({
+    pet: {
+      fedDate: "2026-12-25", feedCount: 5, skin: "lilac", petSeq: 12,
+      gesture: { id: "gestTest01", kind: "kiss", from: "b", at: 123456, petSeq: 12, hack: "x" },
+      evil: 999
+    }
+  });
+  assert.equal(out.pet.skin, "lilac");
+  assert.equal(out.pet.petSeq, 12);
+  assert.deepEqual(out.pet.gesture, { id: "gestTest01", kind: "kiss", from: "b", at: 123456, petSeq: 12 });
+  assert.equal(out.pet.evil, undefined);
+
+  const bad = M.toShared({ pet: { skin: "neon-green<script>", gesture: { id: "no", kind: "nuke" } } });
+  assert.equal(bad.pet.skin, "cream");
+  assert.equal(bad.pet.gesture, null);
+});
+
+await test("宠物：mergeShared 按 petSeq 合并（不受时钟偏差回滚），并发动作保留较新那条", () => {
+  const a = {
+    pet: { skin: "cream", petSeq: 20, fedDate: "2026-12-25", gesture: { id: "gestAAAA01", kind: "hug", from: "a", at: 5000, petSeq: 20 } },
+    _meta: { pet: 99999999 }
+  };
+  const b = {
+    pet: { skin: "mint", petSeq: 21, fedDate: "2026-12-24", gesture: { id: "gestBBBB02", kind: "pat", from: "b", at: 4000, petSeq: 21 } },
+    _meta: { pet: 1 }
+  };
+  const m = M.mergeShared(a, b);
+  assert.equal(m.pet.skin, "mint", "petSeq 大者胜");
+  assert.equal(m.pet.gesture.id, "gestBBBB02", "同时两条不同动作选 petSeq 大的那条");
+});
+
+await test("接口：服务端 /api/state 保存并下发 pet.skin 与隔空 gesture", async () => {
+  await api("PUT", "/api/state", {
+    data: {
+      pet: { fedDate: "2026-12-25", feedCount: 7, skin: "peach", petSeq: 77, gesture: { id: "srvGest001", kind: "pat", from: "b", at: Date.now(), petSeq: 77 } }
+    }
+  }, token);
+  const got = await api("GET", "/api/state", undefined, token);
+  assert.equal(got.json.data.pet.skin, "peach");
+  assert.equal(got.json.data.pet.gesture.kind, "pat");
+  assert.equal(got.json.data.pet.gesture.from, "b");
+});
+
 console.log("\n全部通过：" + passed + " 项测试");

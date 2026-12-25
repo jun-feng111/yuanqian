@@ -7,6 +7,8 @@
 (function (global) {
   const SCALARS = ["profile", "box", "pet", "chess", "tasks"];
   const LISTS = ["entries", "wishes"];
+  const PET_SKINS = ["cream", "peach", "mint", "cocoa", "lilac"];
+  const GESTURE_KINDS = ["hug", "kiss", "pat", "heart", "spin", "tickle"];
 
   function clone(v) { return JSON.parse(JSON.stringify(v)); }
   function isObj(v) { return v && typeof v === "object" && !Array.isArray(v); }
@@ -42,6 +44,19 @@
   function cleanId(v) {
     const s = String(v || "");
     return /^[A-Za-z0-9_-]{4,80}$/.test(s) ? s : "";
+  }
+
+  function cleanGesture(g) {
+    if (!isObj(g)) return null;
+    const id = cleanId(g.id);
+    if (!id) return null;
+    return {
+      id: id,
+      kind: GESTURE_KINDS.indexOf(g.kind) !== -1 ? g.kind : "heart",
+      from: g.from === "b" ? "b" : "a",
+      at: num(g.at, 0),
+      petSeq: num(g.petSeq, 0)
+    };
   }
 
   /* 把任意输入整理成干净、定长、绝不含 base64 照片的共享结构 */
@@ -102,7 +117,10 @@
       },
       pet: {
         fedDate: str(pet.fedDate, 10),
-        feedCount: Math.max(0, num(pet.feedCount, 0))
+        feedCount: Math.max(0, num(pet.feedCount, 0)),
+        skin: PET_SKINS.indexOf(pet.skin) !== -1 ? pet.skin : "cream",
+        petSeq: Math.max(0, num(pet.petSeq, 0)),
+        gesture: cleanGesture(pet.gesture)
       },
       wishes: wishes,
       entries: entries,
@@ -192,6 +210,22 @@
           out.chess = clone(takeB ? b.chess : a.chess);
           out._meta.chess = takeB ? tb : ta;
         }
+        return;
+      }
+      if (k === "pet") {
+        const pa = a.pet || {}, pb = b.pet || {};
+        const sa = num(pa.petSeq, 0), sb = num(pb.petSeq, 0);
+        const takeB = sa !== sb ? (sb > sa) : (tb >= ta);
+        const base = clone(takeB ? pb : pa);
+        const ga = cleanGesture(pa.gesture), gb = cleanGesture(pb.gesture);
+        if (ga && gb && ga.id !== gb.id) {
+          const takeGB = ga.petSeq !== gb.petSeq ? (gb.petSeq > ga.petSeq) : (gb.at >= ga.at);
+          base.gesture = clone(takeGB ? gb : ga);
+        } else {
+          base.gesture = ga || gb || null;
+        }
+        out.pet = base;
+        out._meta.pet = takeB ? tb : ta;
         return;
       }
       if (b[k] !== null && (tb >= ta || a[k] === undefined || a[k] === null)) {

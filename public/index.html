@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>我们的流水账</title>
 <meta name="description" content="两个人的日常生活站：时光轴、每日盲盒、情绪冷静室、愿望池、一起养的宠物，还有一盘自定义任务的飞行棋。" />
-<meta name="theme-color" content="#fdf7f2" />
+<meta name="theme-color" content="#fff6f0" />
 <link rel="manifest" href="manifest.json" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%93%96%3C/text%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23fff1ec'/%3E%3Cpath d='M32 50C12 36 12 20 22 17c6-2 10 3 10 6 0-3 4-8 10-6 10 3 10 19-10 33z' fill='%23e87d70'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -17,7 +17,7 @@
 <header class="topbar">
   <div class="topbar-left">
     <div class="brand">
-      <span class="brand-mark">❦</span>
+      <span class="brand-mark">♥</span>
       <span class="brand-text">我们的流水账</span>
     </div>
     <button class="sync-badge" id="syncBadge" title="同步状态，点这里去设置">本机模式</button>
@@ -38,26 +38,40 @@
   <!-- ============ 首页 ============ -->
   <section class="view is-active" id="view-home">
     <div class="hero card">
+      <span class="hero-deco hd-1" aria-hidden="true">♥</span>
+      <span class="hero-deco hd-2" aria-hidden="true">♥</span>
+      <span class="hero-deco hd-3" aria-hidden="true">♡</span>
       <p class="eyebrow">我们在一起已经</p>
       <div class="daycount">
         <span class="num" id="dayNum">—</span>
         <span class="daycount-unit">天</span>
       </div>
       <p class="hero-sub" id="heroSub">在设置里填上你们的开始日期吧</p>
+      <div class="hero-names" id="heroNames">两个人的专属小窝</div>
       <div class="hero-foot">
         <button class="btn btn-primary" id="btnWrite">留一句话</button>
         <button class="btn btn-ghost" id="btnTodayBox">抽今天的盲盒</button>
       </div>
     </div>
 
-    <div class="grid-2">
-      <div class="card meet-card" id="meetCard">
-        <p class="eyebrow">下一次见面</p>
-        <p class="meet-num" id="meetNum">未设置</p>
-        <p class="muted" id="meetSub">在设置里填下次见面的日子</p>
+    <div class="card pet-house-card">
+      <div class="pet-house-head">
+        <div class="pet-title-box">
+          <p class="eyebrow">属于你们的 3D 小窝</p>
+          <h3 class="pet-title"><span id="petName">小团子</span><span class="pet-lv" id="petLv">Lv.1</span></h3>
+        </div>
+        <div class="skin-picker" id="petSkinPicker" title="给小家伙换个颜色" role="group" aria-label="宠物配色">
+          <button type="button" class="skin-dot is-on" data-skin="cream" style="--skin:#fff2e4" aria-label="奶油白"></button>
+          <button type="button" class="skin-dot" data-skin="peach" style="--skin:#ffbfb0" aria-label="蜜桃粉"></button>
+          <button type="button" class="skin-dot" data-skin="mint" style="--skin:#bfe8d0" aria-label="薄荷绿"></button>
+          <button type="button" class="skin-dot" data-skin="cocoa" style="--skin:#d8b192" aria-label="奶咖棕"></button>
+          <button type="button" class="skin-dot" data-skin="lilac" style="--skin:#d5c2f7" aria-label="香芋紫"></button>
+        </div>
       </div>
-      <div class="card pet-card">
-        <div class="pet-stage" id="petStage">
+
+      <div class="pet-stage pet-stage-3d" id="petStage">
+        <div id="pet3dMount" class="pet3d-mount"></div>
+        <div class="pet-2d-fallback" id="pet2dFallback">
           <div class="pet" id="pet" data-mood="happy">
             <span class="pet-ear l"></span><span class="pet-ear r"></span>
             <span class="pet-eye l"></span><span class="pet-eye r"></span>
@@ -66,23 +80,53 @@
           </div>
           <div class="pet-shadow"></div>
         </div>
-        <div class="pet-info">
-          <p class="pet-name" id="petName">小团子</p>
+        <div class="pet-stage-tip">拖动转视角 · 点一下摸头 · 在 TA 身上来回滑动挠痒</div>
+      </div>
+
+      <div class="pet-panel">
+        <div class="pet-bars">
           <div class="bars">
             <div class="bar"><span class="bar-label">饱腹</span><i class="bar-track"><b id="barFed"></b></i></div>
             <div class="bar"><span class="bar-label">心情</span><i class="bar-track"><b id="barMood"></b></i></div>
           </div>
-          <button class="btn btn-mini" id="btnFeed">喂一口</button>
+          <div class="pet-care-btns">
+            <button class="btn btn-primary" id="btnFeed">喂一口</button>
+            <button type="button" class="btn btn-soft btn-mini" data-pet-act="petPat">摸摸它</button>
+            <button type="button" class="btn btn-soft btn-mini" data-pet-act="petTickle">挠挠痒</button>
+            <button type="button" class="btn btn-soft btn-mini" data-pet-act="petHug">抱一抱</button>
+          </div>
+        </div>
+
+        <div class="gesture-dock">
+          <div class="gesture-dock-head">
+            <span class="gesture-dock-title">💌 隔空给 TA 一个小动作</span>
+            <span class="muted small" id="gestureSyncHint">对方手机也会收到 · 3D 小人现场演</span>
+          </div>
+          <div class="gesture-grid" id="coupleGestures">
+            <button type="button" class="g-btn" data-gesture="hug"><span class="g-ico">🤗</span><span class="g-label">隔空抱抱</span></button>
+            <button type="button" class="g-btn" data-gesture="kiss"><span class="g-ico">😘</span><span class="g-label">隔空亲亲</span></button>
+            <button type="button" class="g-btn" data-gesture="pat"><span class="g-ico">🫳</span><span class="g-label">隔空摸头</span></button>
+            <button type="button" class="g-btn" data-gesture="heart"><span class="g-ico">💗</span><span class="g-label">隔空比心</span></button>
+            <button type="button" class="g-btn" data-gesture="spin"><span class="g-ico">🎠</span><span class="g-label">开心转圈</span></button>
+            <button type="button" class="g-btn" data-gesture="tickle"><span class="g-ico">😝</span><span class="g-label">挠挠痒痒</span></button>
+          </div>
         </div>
       </div>
     </div>
 
-    <div class="card today-card">
-      <div class="card-head">
-        <h3>今日打卡</h3>
-        <span class="muted" id="todayDate"></span>
+    <div class="grid-2 home-subgrid">
+      <div class="card meet-card" id="meetCard">
+        <p class="eyebrow">下一次见面</p>
+        <p class="meet-num" id="meetNum">未设置</p>
+        <p class="muted" id="meetSub">在设置里填下次见面的日子</p>
       </div>
-      <div class="today-slots" id="todaySlots"></div>
+      <div class="card today-card">
+        <div class="card-head">
+          <h3>今日打卡</h3>
+          <span class="muted" id="todayDate"></span>
+        </div>
+        <div class="today-slots" id="todaySlots"></div>
+      </div>
     </div>
 
     <div class="card weather-card">
@@ -225,13 +269,45 @@
         </span>
       </div>
       <div class="dice-row">
-        <div class="die" id="die" data-face="1" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <button class="btn btn-primary" id="btnRoll">掷 骰 子</button>
+        <div class="dice-pill"><div class="die" id="die" data-face="1" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class="dice-cap">上一骰</span></div>
+        <button class="btn btn-primary btn-roll" id="btnRoll">掷 骰 子</button>
         <button class="btn btn-ghost btn-mini" id="btnChessReset">重开一局</button>
       </div>
     </div>
 
+    <div class="chess3d-wrap" id="chess3dWrap">
+      <div class="chess3d-bar">
+        <span class="chess3d-hint">🎲 3D 微缩棋盘 · 拖动旋转视角 · 滚轮缩放</span>
+        <button type="button" class="btn btn-mini btn-ghost" id="btnChessCam">全景视角</button>
+      </div>
+      <div class="chess3d-stage" id="chess3dStage"></div>
+      <div class="board-legend">
+        <span data-t="truth"><i></i>真心话</span>
+        <span data-t="dare"><i></i>大冒险</span>
+        <span data-t="intimate"><i></i>亲密</span>
+        <span data-t="lucky"><i></i>幸运卡</span>
+        <span data-t="moveF"><i></i>顺风+2</span>
+        <span data-t="moveB"><i></i>逆风−2</span>
+        <span data-t="rest"><i></i>歇一格</span>
+      </div>
+    </div>
+
     <div class="board" id="board" aria-label="飞行棋棋盘"></div>
+
+    <div class="card chess-gesture-card">
+      <div class="card-head">
+        <h3>💕 棋盘心动小动作</h3>
+        <span class="muted small">两位小人在棋盘前现场表演</span>
+      </div>
+      <div class="gesture-grid" id="chessGestures">
+        <button type="button" class="g-btn" data-gesture="hug"><span class="g-ico">🤗</span><span class="g-label">拥抱一下</span></button>
+        <button type="button" class="g-btn" data-gesture="kiss"><span class="g-ico">😘</span><span class="g-label">亲一口</span></button>
+        <button type="button" class="g-btn" data-gesture="pat"><span class="g-ico">🫳</span><span class="g-label">摸摸头</span></button>
+        <button type="button" class="g-btn" data-gesture="heart"><span class="g-ico">💗</span><span class="g-label">比个心</span></button>
+        <button type="button" class="g-btn" data-gesture="spin"><span class="g-ico">🎠</span><span class="g-label">转圈圈</span></button>
+        <button type="button" class="g-btn" data-gesture="tickle"><span class="g-ico">😝</span><span class="g-label">挠痒痒</span></button>
+      </div>
+    </div>
 
     <div class="card log-card">
       <div class="card-head"><h3>本局记录</h3></div>
@@ -305,6 +381,23 @@
 
 <div class="toast" id="toast" hidden></div>
 
+<script>
+/* 3D 引擎加载前的小队列：pet.js / chess.js 先调用也能完整按序执行 */
+(function () {
+  window.__stage3dQ = window.__stage3dQ || [];
+  window.Stage3D = new Proxy({}, {
+    get: function (_, prop) {
+      return function () {
+        var args = Array.prototype.slice.call(arguments);
+        if (window.__stage3dImpl && typeof window.__stage3dImpl[prop] === "function") {
+          return window.__stage3dImpl[prop].apply(window.__stage3dImpl, args);
+        }
+        window.__stage3dQ.push([prop, args]);
+      };
+    }
+  });
+})();
+</script>
 <script src="config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/merge.js"></script>
@@ -316,5 +409,6 @@
 <script src="js/wish.js"></script>
 <script src="js/pet.js"></script>
 <script src="js/chess.js"></script>
+<script type="module" src="js/scene3d.js"></script>
 </body>
 </html>

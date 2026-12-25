@@ -157,6 +157,54 @@ window.Chess = (function () {
   }
 
   /* ---------- 渲染（纯展示，不触发存储） ---------- */
+  /* ---------- 3D 舞台联动（不改变原同步状态机，DOM 照常维护） ---------- */
+  function hasChess3D() {
+    try { return !!(window.Stage3D && window.Stage3D.hasChess3D && window.Stage3D.hasChess3D()); }
+    catch (e) { return false; }
+  }
+
+  function ensureChess3D() {
+    const mount = App.$("#chess3dStage");
+    const wrap = App.$("#chess3dWrap");
+    if (!mount || !wrap || !window.Stage3D) return;
+    try { Stage3D.ensureChess(mount, DATA); } catch (e) {}
+    if (mount.classList.contains("is-3d-ready")) wrap.classList.add("has-3d");
+    else if (mount.classList.contains("use-2d-fallback")) wrap.classList.remove("has-3d");
+  }
+
+  // 根据卡片文案自动匹配小人动作：抱抱 / 亲亲 / 摸摸头 / 挠痒 / 转圈 / 比心
+  function detectGestureFromCard(p) {
+    if (!p || !p.hasCard) return null;
+    const t = String(p.cardTitle || "");
+    if (/挠|痒/.test(t)) return "tickle";
+    if (/亲|额头贴额头|贴额头|鼻尖/.test(t)) return "kiss";
+    if (/抱/.test(t)) return "hug";
+    if (/摸|揉|捏|梳|衣领|头发|肩/.test(t)) return "pat";
+    if (/手|牵|转|舞/.test(t)) return "spin";
+    if (p.cardKind === "intimate") return "heart";
+    return null;
+  }
+
+  function showCardGestureDemo(p) {
+    if (!p || !p.hasCard || !hasChess3D()) return false;
+    const kind = detectGestureFromCard(p);
+    if (!kind) return false;
+    dismissedIds[p.id] = true;
+    render();
+    try {
+      Stage3D.chessGesture(kind, { giver: p.who, names: [nameOf("a"), nameOf("b")] });
+    } catch (e) {}
+    const pid = p.id;
+    setTimeout(() => {
+      const cur = state().pending;
+      if (cur && cur.id === pid && dismissedIds[pid] && isChessView() && !state().over) {
+        delete dismissedIds[pid];
+        openCardModal(cur);
+      }
+    }, 3500);
+    return true;
+  }
+
   function render() {
     const s = state();
     const p = s.pending || null;
@@ -257,6 +305,16 @@ window.Chess = (function () {
     const log = App.$("#chessLog");
     log.innerHTML = logOf(s).slice().reverse().map(item => "<li>" + item + "</li>").join("") ||
       '<li class="muted">还没开始，掷第一把吧。</li>';
+
+    ensureChess3D();
+    if (window.Stage3D) {
+      try {
+        Stage3D.chessFrame(posA, posB, {
+          names: [nameOf("a"), nameOf("b")],
+          dice: p && p.dice ? p.dice : (s.dice || 1)
+        });
+      } catch (e) {}
+    }
   }
 
   /* ---------- 弹窗管理 ---------- */
@@ -278,6 +336,42 @@ window.Chess = (function () {
     const whoLabel = nameOf(p.who);
     const isTask = p.cardKind !== "lucky";
     modalMoveId = p.id;
+    const actions = [
+      {
+        label: "先收起",
+        onClick: () => {
+          modalHandle = null;
+          modalMoveId = null;
+          dismissedIds[p.id] = true;
+          render();
+        }
+      }
+    ];
+    if (hasChess3D() && p.hasCard) {
+      actions.push({
+        label: "看小人演一下",
+        onClick: () => {
+          modalHandle = null;
+          modalMoveId = null;
+          dismissedIds[p.id] = true;
+          render();
+          const kind = detectGestureFromCard(p) || "heart";
+          try {
+            Stage3D.chessGesture(kind, { giver: p.who, names: [nameOf("a"), nameOf("b")] });
+          } catch (e) {}
+          App.toast("小人开始表演啦，点上方横幅「查看」回来完成卡片");
+        }
+      });
+    }
+    actions.push({
+      label: p.cardKind === "lucky" ? "知道了" : "做完了",
+      primary: true,
+      onClick: () => {
+        modalHandle = null;
+        modalMoveId = null;
+        settlePending(p.id);
+      }
+    });
     modalHandle = App.modal({
       eyebrow: p.cardEyebrow,
       title: p.cardTitle,
@@ -285,26 +379,7 @@ window.Chess = (function () {
       html: isTask
         ? '<p class="m-text">' + App.esc(whoLabel) + " 的任务卡（两边手机显示的是同一张）。做完点「做完了」，哪边点都行；异地不方便的话也可以收起或点棋盘上的「跳过」。</p>"
         : '<p class="m-text">' + App.esc(whoLabel) + " 抽到的幸运卡（两边手机显示的是同一张）。任意一方点「知道了」，两边一起生效。</p>",
-      actions: [
-        {
-          label: "先收起",
-          onClick: () => {
-            modalHandle = null;
-            modalMoveId = null;
-            dismissedIds[p.id] = true;
-            render();
-          }
-        },
-        {
-          label: p.cardKind === "lucky" ? "知道了" : "做完了",
-          primary: true,
-          onClick: () => {
-            modalHandle = null;
-            modalMoveId = null;
-            settlePending(p.id);
-          }
-        }
-      ]
+      actions: actions
     });
   }
 
@@ -361,6 +436,7 @@ window.Chess = (function () {
     render();
 
     try {
+      if (window.Stage3D) { try { Stage3D.chessRollDice(p.dice || 1); } catch (e) {} }
       await animateDie(p.dice || 1);
 
       // 第一阶段：按骰子点数从起点走到落点
@@ -394,7 +470,10 @@ window.Chess = (function () {
     const s = state();
     if (s.pending && s.pending.id === p.id) {
       if (p.hasCard) {
-        if (!dismissedIds[p.id] && isChessView()) openCardModal(p);
+        if (!dismissedIds[p.id] && isChessView()) {
+          // 亲密类任务先让棋盘上的 3D 小人现场演一遍（镜头推近），3.5 秒后再弹出任务卡
+          if (!showCardGestureDemo(p)) openCardModal(p);
+        }
       } else {
         // 无卡片：发起方立即结算；非发起方等对方，超时兜底
         if (p.creator === deviceId() || Date.now() - Number(p.createdAt || 0) > 8000) {
@@ -564,6 +643,12 @@ window.Chess = (function () {
     App.$("#sideA").addEventListener("click", () => setMySide("a"));
     App.$("#sideB").addEventListener("click", () => setMySide("b"));
 
+    const camBtn = App.$("#btnChessCam");
+    if (camBtn) camBtn.addEventListener("click", () => {
+      try { Stage3D.chessResetCam(); } catch (e) {}
+    });
+    window.addEventListener("weweb:stage3d-ready", () => { render(); });
+
     App.$("#btnOpenPending").addEventListener("click", () => {
       const p = state().pending;
       if (!p || !p.hasCard) return;
@@ -591,8 +676,9 @@ window.Chess = (function () {
   function init() {
     bind();
     App.registerView("chess", {
-      render: () => { syncFlow(); }
+      render: () => { ensureChess3D(); syncFlow(); }
     });
+    ensureChess3D();
     render();
   }
 
