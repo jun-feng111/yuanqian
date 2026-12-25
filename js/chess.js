@@ -1,23 +1,69 @@
 /* ============================================================
-   双人飞行棋：35 格蛇形跑道，任务可自定义
+   双人飞行棋（支持异地联机对战）：35 格蛇形跑道，任务可自定义
+   - 云端存「已结算位置 + 当前进行中的一步 pending」
+   - 只有当前回合方（本机身份 = turn）能掷骰子
+   - 骰子点数、走格结果、抽中的卡片内容全部由发起方用纯函数算好写进 pending，
+     对方手机拉到同一个 pending 后播放相同点数动画并弹出同一张卡片；
+     任意一方点「做完了」都会把结果一次性结算并同步给另一方。
    ============================================================ */
 window.Chess = (function () {
   const COLS = 7;
   const END = DATA.tiles.length - 1;
-  let busy = false;
-  let extraRoll = false;
+  const SIDE_KEY = "weweb.chess.side";
+  const DEV_KEY = "weweb.deviceId";
+  const STALE_MS = 15000; // 超过 15 秒的 pending 不再重播动画，直接对齐/开卡片
+
+  let mySide = readSide();
+  let animatingId = null;
+  let animPos = null;
+  const playedIds = {};
+  const dismissedIds = {};
+  const settlingIds = {};
+  const notifiedIds = {};
+  let modalHandle = null;
+  let modalMoveId = null;
+  let winShownSeq = -1;
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  function state() {
-    if (!Store.d.chess) {
-      Store.d.chess = { a: 0, b: 0, turn: "a", over: false, log: [] };
-    }
-    return Store.d.chess;
+  function readSide() {
+    try {
+      const v = localStorage.getItem(SIDE_KEY);
+      if (v === "a" || v === "b") return v;
+    } catch (e) {}
+    return "a";
   }
 
+  function deviceId() {
+    try {
+      let id = localStorage.getItem(DEV_KEY);
+      if (!id) {
+        id = "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem(DEV_KEY, id);
+      }
+      return id;
+    } catch (e) {
+      return "dev_" + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  function makeMoveId() {
+    return ("m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10)).replace(/[^A-Za-z0-9_-]/g, "");
+  }
+
+  /* 只读返回当前棋局，绝不在渲染时改 Store.d.chess（避免误改 _meta 触发覆盖） */
+  function state() {
+    const s = Store.d && Store.d.chess;
+    if (!s) return { a: 0, b: 0, turn: "a", over: false, winner: null, log: [], seq: 0, pending: null };
+    return s;
+  }
+
+  function seqOf(s) { return Number(s.seq || 0); }
+  function logOf(s) { return Array.isArray(s.log) ? s.log : []; }
+  function isChessView() { return App.currentView() === "chess"; }
+
   function nameOf(who) {
-    const p = Store.d.profile;
+    const p = Store.d.profile || {};
     return who === "a" ? (p.aName || "我") : (p.bName || "TA");
   }
 
@@ -28,15 +74,97 @@ window.Chess = (function () {
   }
 
   function tasksFor(type) {
-    const custom = (Store.d.tasks[type] || "").split("\n").map(s => s.trim()).filter(Boolean);
+    const custom = ((Store.d.tasks && Store.d.tasks[type]) || "").split("\n").map(s => s.trim()).filter(Boolean);
     const pool = custom.length ? custom : (DATA[type] || []);
     return pool.length ? pool : ["这一格的任务还没写，去设置里加两条吧。"];
   }
 
-  /* ---------- 渲染 ---------- */
+  /* ---------- 纯计算：一步的所有结果（不碰 DOM、不随机第二次） ---------- */
+  function computeStep(s, who, dice) {
+    const startA = Number(s.a || 0), startB = Number(s.b || 0);
+    const pos = { a: startA, b: startB };
+    const whoName = nameOf(who);
+    const posNow = Math.min(END, pos[who] + dice);
+    pos[who] = posNow;
+
+    const landA = pos.a, landB = pos.b;
+    const logs = ["<b>" + App.esc(whoName) + "</b> 掷出 " + dice + "，走到" + posText(posNow)];
+    let hasCard = false, cardEyebrow = "", cardTitle = "", cardKind = "", nextExtra = false;
+
+    if (posNow >= END) {
+      logs.push("<b>" + App.esc(whoName) + "</b> 走到了终点，赢啦");
+      return pack(true, who);
+    }
+
+    const type = DATA.tiles[posNow] || "rest";
+    const meta = DATA.tileMeta[type] || DATA.tileMeta.rest;
+
+    if (type === "truth" || type === "dare" || type === "intimate") {
+      hasCard = true;
+      cardKind = "task";
+      cardEyebrow = meta.label + " · 第 " + posNow + " 格";
+      const pool = tasksFor(type);
+      cardTitle = App.pick(pool) || pool[0];
+      logs.push("<b>" + App.esc(whoName) + "</b> 抽到了「" + App.esc(meta.label) + "」任务");
+    } else if (type === "moveF") {
+      pos[who] = Math.min(END, pos[who] + 2);
+      logs.push("<b>" + App.esc(whoName) + "</b> 踩到顺风格，额外前进 2 格");
+      if (pos[who] >= END) {
+        logs.push("<b>" + App.esc(whoName) + "</b> 走到了终点，赢啦");
+        return pack(true, who);
+      }
+    } else if (type === "moveB") {
+      pos[who] = Math.max(0, pos[who] - 2);
+      logs.push("<b>" + App.esc(whoName) + "</b> 踩到逆风格，后退 2 格");
+    } else if (type === "lucky") {
+      hasCard = true;
+      cardKind = "lucky";
+      cardEyebrow = "幸运卡";
+      cardTitle = App.pick(DATA.luckyCards) || DATA.luckyCards[0];
+      if (cardTitle.indexOf("前进 1 格") > -1) {
+        pos[who] = Math.min(END, pos[who] + 1);
+      } else if (cardTitle.indexOf("前进 2 格") > -1) {
+        pos[who] = Math.min(END, pos[who] + 2);
+      } else if (cardTitle.indexOf("再来一次") > -1) {
+        nextExtra = true;
+      } else if (cardTitle.indexOf("后退 2 格") > -1) {
+        const foe = who === "a" ? "b" : "a";
+        pos[foe] = Math.max(0, pos[foe] - 2);
+      }
+      logs.push("<b>" + App.esc(whoName) + "</b> 抽到幸运卡：" + App.esc(cardTitle));
+      if (pos[who] >= END) {
+        logs.push("<b>" + App.esc(whoName) + "</b> 走到了终点，赢啦");
+        return pack(true, who);
+      }
+    } else if (type === "rest") {
+      logs.push("<b>" + App.esc(whoName) + "</b> 在休息格待了一轮");
+    }
+
+    return pack(false, null);
+
+    function pack(winFlag, winWho) {
+      return {
+        startA, startB, landA, landB,
+        finalA: pos.a, finalB: pos.b,
+        hasCard, cardEyebrow, cardTitle, cardKind,
+        win: !!winFlag,
+        winner: winFlag ? winWho : null,
+        nextTurn: winFlag ? who : (nextExtra ? who : (who === "a" ? "b" : "a")),
+        nextExtra,
+        logs
+      };
+    }
+  }
+
+  /* ---------- 渲染（纯展示，不触发存储） ---------- */
   function render() {
     const s = state();
+    const p = s.pending || null;
+    const posA = animPos ? animPos.a : (p ? p.landA : s.a);
+    const posB = animPos ? animPos.b : (p ? p.landB : s.b);
     const board = App.$("#board");
+    if (!board) return;
+
     let html = "";
     for (let i = 0; i <= END; i++) {
       const type = DATA.tiles[i] || "rest";
@@ -44,8 +172,8 @@ window.Chess = (function () {
       const row = Math.floor(i / COLS);
       const col = row % 2 === 0 ? i % COLS : COLS - 1 - (i % COLS);
       const tokens =
-        (s.a === i ? '<span class="tk tk-a"></span>' : "") +
-        (s.b === i ? '<span class="tk tk-b"></span>' : "");
+        (posA === i ? '<span class="tk tk-a"></span>' : "") +
+        (posB === i ? '<span class="tk tk-b"></span>' : "");
       html += '<div class="tile" data-type="' + type + '" data-i="' + i + '" title="' + App.esc(meta.label) + '"' +
         ' style="grid-row:' + (row + 1) + ";grid-column:" + (col + 1) + '">' +
         '<span class="t-idx">' + i + "</span>" +
@@ -57,195 +185,427 @@ window.Chess = (function () {
 
     App.$("#pAName").textContent = nameOf("a");
     App.$("#pBName").textContent = nameOf("b");
-    App.$("#pAPos").textContent = posText(s.a);
-    App.$("#pBPos").textContent = posText(s.b);
-    App.$("#pA").classList.toggle("is-turn", !s.over && s.turn === "a");
-    App.$("#pB").classList.toggle("is-turn", !s.over && s.turn === "b");
+    App.$("#pAPos").textContent = posText(posA || 0);
+    App.$("#pBPos").textContent = posText(posB || 0);
 
-    App.$("#turnLine").textContent = s.over
-      ? (s.winner ? nameOf(s.winner) + " 先到终点了" : "这一局结束了")
-      : "轮到 " + nameOf(s.turn) + " 掷骰子";
+    const activeTurn = p ? p.who : (s.turn === "b" ? "b" : "a");
+    App.$("#pA").classList.toggle("is-turn", !s.over && activeTurn === "a");
+    App.$("#pB").classList.toggle("is-turn", !s.over && activeTurn === "b");
 
+    const linked = Store.isLoggedIn();
+    const lineEl = App.$("#turnLine");
     const btn = App.$("#btnRoll");
-    btn.disabled = busy || s.over;
-    btn.textContent = s.over ? "再来一局" : "掷 骰 子";
+
+    if (s.over) {
+      lineEl.textContent = nameOf(s.winner || activeTurn) + " 先到终点了，这一局结束";
+      btn.disabled = false;
+      btn.textContent = "再来一局";
+    } else if (p) {
+      lineEl.textContent = p.hasCard
+        ? ("等「" + nameOf(p.who) + "」的任务卡确认")
+        : (nameOf(p.who) + " 正在走棋…");
+      btn.disabled = true;
+      btn.textContent = animatingId ? "走棋中…" : "等这一步完成";
+    } else if (linked) {
+      if (s.turn === mySide) {
+        lineEl.textContent = "轮到你了（" + nameOf(mySide) + "）";
+        btn.disabled = false;
+        btn.textContent = "掷 骰 子";
+      } else {
+        lineEl.textContent = "轮到 " + nameOf(s.turn) + " 掷骰子，等对方出手…";
+        btn.disabled = true;
+        btn.textContent = "等对方掷骰";
+      }
+    } else {
+      lineEl.textContent = "本机轮流玩：轮到 " + nameOf(s.turn) + "（输口令登录后可异地联机）";
+      btn.disabled = false;
+      btn.textContent = "掷 骰 子";
+    }
+
+    const bA = App.$("#sideA"), bB = App.$("#sideB");
+    if (bA && bB) {
+      bA.textContent = nameOf("a") + "（蓝棋）";
+      bB.textContent = nameOf("b") + "（粉棋）";
+      bA.classList.toggle("is-active", mySide === "a");
+      bB.classList.toggle("is-active", mySide === "b");
+      bA.style.display = bB.style.display = linked ? "" : "none";
+      const tip = bA.parentElement && bA.parentElement.querySelector(".side-tip");
+      if (tip) tip.style.display = linked ? "" : "none";
+    }
+
+    // 待确认卡片横幅（弹窗收起、切回来时都能一键找到）
+    if (!animatingId) {
+      const dieEl = App.$("#die");
+      if (dieEl) dieEl.dataset.face = String(p && p.dice ? p.dice : (s.dice || 1));
+    }
+
+    const banner = App.$("#pendingBanner");
+    if (banner) {
+      const showBanner = !!(p && p.hasCard && playedIds[p.id] && modalMoveId !== p.id);
+      const showNonCardStuck = !!(p && !p.hasCard && playedIds[p.id] && Date.now() - Number(p.createdAt || 0) > 12000);
+      if ((showBanner || showNonCardStuck) && !s.over) {
+        banner.hidden = false;
+        App.$("#pendingBannerText").textContent = p.hasCard
+          ? ("待完成：" + (p.cardTitle || "任务卡").slice(0, 28))
+          : "有一步棋还没结算完";
+        App.$("#btnOpenPending").style.display = p.hasCard ? "" : "none";
+      } else {
+        banner.hidden = true;
+      }
+    }
 
     const log = App.$("#chessLog");
-    log.innerHTML = (s.log || []).slice().reverse().map(item => "<li>" + item + "</li>").join("") ||
+    log.innerHTML = logOf(s).slice().reverse().map(item => "<li>" + item + "</li>").join("") ||
       '<li class="muted">还没开始，掷第一把吧。</li>';
   }
 
-  /* ---------- 掷骰子 ---------- */
-  function setFace(n) { App.$("#die").dataset.face = String(n); }
-
-  async function animateDie() {
-    const die = App.$("#die");
-    die.classList.add("is-rolling");
-    for (let i = 0; i < 9; i++) {
-      setFace(1 + Math.floor(Math.random() * 6));
-      await sleep(70);
+  /* ---------- 弹窗管理 ---------- */
+  function closeCardModal() {
+    if (modalHandle) {
+      try { modalHandle.close(); } catch (e) {}
     }
-    die.classList.remove("is-rolling");
-    const n = 1 + Math.floor(Math.random() * 6);
-    setFace(n);
-    return n;
+    modalHandle = null;
+    modalMoveId = null;
   }
 
-  async function moveBy(who, steps) {
-    const s = state();
-    const dir = steps >= 0 ? 1 : -1;
-    for (let i = 0; i < Math.abs(steps); i++) {
-      const next = s[who] + dir;
-      if (next > END) break;
-      if (next < 0) break;
-      s[who] = next;
-      render();
-      await sleep(130);
-    }
-  }
+  function openCardModal(p) {
+    if (modalMoveId === p.id) return;
+    closeCardModal();
 
-  function addLog(html) {
-    const s = state();
-    s.log.push(html);
-    s.log = s.log.slice(-60);
-    Store.save();
-  }
+    const otherOpen = !App.$("#modal").hidden;
+    if (otherOpen) return; // 用户正看着别的弹窗，不打断，横幅可点开
 
-  function showTask(type, whoName, tileIndex) {
-    return new Promise(resolve => {
-      const pool = tasksFor(type);
-      const text = App.pick(pool);
-      const meta = DATA.tileMeta[type];
-      App.modal({
-        eyebrow: meta.label + " · 第 " + tileIndex + " 格",
-        title: text,
-        html: '<p class="m-text">' + App.esc(whoName) + " 来，做完点下面的按钮。</p>",
-        dismissible: false,
-        actions: [{ label: "做完了", primary: true, onClick: resolve }]
-      });
+    const whoLabel = nameOf(p.who);
+    const isTask = p.cardKind !== "lucky";
+    modalMoveId = p.id;
+    modalHandle = App.modal({
+      eyebrow: p.cardEyebrow,
+      title: p.cardTitle,
+      dismissible: false,
+      html: isTask
+        ? '<p class="m-text">' + App.esc(whoLabel) + " 的任务卡（两边手机显示的是同一张）。做完点「做完了」，哪边点都行；异地不方便的话也可以收起或点棋盘上的「跳过」。</p>"
+        : '<p class="m-text">' + App.esc(whoLabel) + " 抽到的幸运卡（两边手机显示的是同一张）。任意一方点「知道了」，两边一起生效。</p>",
+      actions: [
+        {
+          label: "先收起",
+          onClick: () => {
+            modalHandle = null;
+            modalMoveId = null;
+            dismissedIds[p.id] = true;
+            render();
+          }
+        },
+        {
+          label: p.cardKind === "lucky" ? "知道了" : "做完了",
+          primary: true,
+          onClick: () => {
+            modalHandle = null;
+            modalMoveId = null;
+            settlePending(p.id);
+          }
+        }
+      ]
     });
   }
 
-  async function resolveTile() {
-    const s = state();
-    const who = s.turn;
-    const idx = s[who];
-    const type = DATA.tiles[idx] || "rest";
-    const whoName = nameOf(who);
-
-    if (idx >= END) { win(who); return; }
-
-    if (type === "truth" || type === "dare" || type === "intimate") {
-      await showTask(type, whoName, idx);
-    } else if (type === "moveF") {
-      App.toast("顺风，前进 2 格");
-      addLog("<b>" + App.esc(whoName) + "</b> 踩到顺风格，额外前进 2 格");
-      await moveBy(who, 2);
-      if (s[who] >= END) { win(who); return; }
-    } else if (type === "moveB") {
-      App.toast("逆风，后退 2 格");
-      addLog("<b>" + App.esc(whoName) + "</b> 踩到逆风格，后退 2 格");
-      await moveBy(who, -2);
-    } else if (type === "lucky") {
-      const card = App.pick(DATA.luckyCards);
-      await new Promise(resolve => {
-        App.modal({
-          eyebrow: "幸运卡",
-          title: card,
-          dismissible: false,
-          actions: [{ label: "知道了", primary: true, onClick: resolve }]
-        });
-      });
-      addLog("<b>" + App.esc(whoName) + "</b> 抽到幸运卡：" + App.esc(card));
-      if (card.indexOf("前进 1 格") > -1) {
-        await moveBy(who, 1);
-        if (s[who] >= END) { win(who); return; }
-      } else if (card.indexOf("前进 2 格") > -1) {
-        await moveBy(who, 2);
-        if (s[who] >= END) { win(who); return; }
-      } else if (card.indexOf("再来一次") > -1) {
-        extraRoll = true;
-      } else if (card.indexOf("后退 2 格") > -1) {
-        const foe = who === "a" ? "b" : "a";
-        await moveBy(foe, -2);
-      }
-    } else if (type === "rest") {
-      App.toast("歇一格，什么都不用做");
-      addLog("<b>" + App.esc(whoName) + "</b> 在休息格待了一轮");
-    } else if (type === "start") {
-      // 回到起点，无事发生
-    }
-  }
-
-  function win(who) {
-    const s = state();
-    s.over = true;
-    s.winner = who;
-    addLog("<b>" + App.esc(nameOf(who)) + "</b> 走到了终点，赢啦");
-    Store.save();
-    render();
-    App.modal({
+  function openWinModal(who) {
+    if (modalMoveId && modalMoveId.indexOf("win:") === 0) return;
+    closeCardModal();
+    const key = "win:" + seqOf(state()) + ":" + who;
+    modalMoveId = key;
+    modalHandle = App.modal({
       eyebrow: "这一局结束",
       big: nameOf(who) + " 赢了",
       title: "输的那位，洗一次碗吧",
       text: "或者换个彩头也行，反正得有点代价才有意思。",
       actions: [
-        { label: "再来一局", primary: true, onClick: restart },
-        { label: "先不玩了" }
+        {
+          label: "再来一局",
+          primary: true,
+          onClick: () => { modalHandle = null; modalMoveId = null; restart(); }
+        },
+        {
+          label: "先不玩了",
+          onClick: () => { modalHandle = null; modalMoveId = null; render(); }
+        }
       ]
     });
   }
 
-  async function roll() {
-    const s = state();
-    if (busy) return;
-    if (s.over) { restart(); return; }
-    busy = true;
-    render();
+  /* ---------- 走棋动画（两边播放同一份结果） ---------- */
+  function setFace(n) {
+    const die = App.$("#die");
+    if (die) die.dataset.face = String(n);
+  }
 
-    const who = s.turn;
-    const n = await animateDie();
-    await moveBy(who, n);
-    addLog("<b>" + App.esc(nameOf(who)) + "</b> 掷出 " + n + "，走到" + posText(s[who]));
-
-    if (s[who] >= END) { busy = false; win(who); return; }
-
-    await resolveTile();
-
-    if (!s.over) {
-      if (extraRoll) {
-        extraRoll = false;
-        App.toast("再来一次");
-      } else {
-        s.turn = s.turn === "a" ? "b" : "a";
-      }
-      Store.save();
+  async function animateDie(finalFace) {
+    const die = App.$("#die");
+    if (!die) return;
+    die.classList.add("is-rolling");
+    for (let i = 0; i < 8; i++) {
+      setFace(1 + Math.floor(Math.random() * 6));
+      await sleep(65);
     }
-    busy = false;
+    die.classList.remove("is-rolling");
+    setFace(finalFace);
+  }
+
+  function animStep(curA, curB) {
+    animPos = { a: curA, b: curB };
     render();
+  }
+
+  async function playPending(p) {
+    if (playedIds[p.id] || animatingId === p.id) return;
+    animatingId = p.id;
+    render();
+
+    try {
+      await animateDie(p.dice || 1);
+
+      // 第一阶段：按骰子点数从起点走到落点
+      const who = p.who === "b" ? "b" : "a";
+      let curWho = p.who === "b" ? p.startB : p.startA;
+      const targetLand = who === "b" ? p.landB : p.landA;
+      const otherPos = who === "b" ? p.landA : p.landB;
+      const dir = targetLand >= curWho ? 1 : -1;
+      while (curWho !== targetLand) {
+        curWho += dir;
+        if (who === "a") animStep(curWho, otherPos);
+        else animStep(otherPos, curWho);
+        await sleep(125);
+      }
+
+      // 第二阶段：格子效果位移（自己前进/后退，或对方被退格）
+      let aCur = p.landA, bCur = p.landB;
+      while (aCur !== p.finalA || bCur !== p.finalB) {
+        if (aCur < p.finalA) aCur++; else if (aCur > p.finalA) aCur--;
+        if (bCur < p.finalB) bCur++; else if (bCur > p.finalB) bCur--;
+        animStep(aCur, bCur);
+        await sleep(170);
+      }
+    } finally {
+      animatingId = null;
+      animPos = null;
+      playedIds[p.id] = true;
+      render();
+    }
+
+    const s = state();
+    if (s.pending && s.pending.id === p.id) {
+      if (p.hasCard) {
+        if (!dismissedIds[p.id] && isChessView()) openCardModal(p);
+      } else {
+        // 无卡片：发起方立即结算；非发起方等对方，超时兜底
+        if (p.creator === deviceId() || Date.now() - Number(p.createdAt || 0) > 8000) {
+          settlePending(p.id);
+        }
+      }
+    }
+  }
+
+  /* ---------- 结算（幂等：任意一方点一次或同时点都安全） ---------- */
+  function settlePending(pid) {
+    const s = state();
+    if (!s.pending || s.pending.id !== pid) {
+      if (modalMoveId === pid) closeCardModal();
+      render();
+      return Promise.resolve();
+    }
+    if (settlingIds[pid]) return settlingIds[pid];
+
+    const p = s.pending;
+    const next = {
+      a: Math.max(0, Math.min(END, Number(p.finalA) || 0)),
+      b: Math.max(0, Math.min(END, Number(p.finalB) || 0)),
+      turn: p.nextTurn === "b" ? "b" : "a",
+      over: !!p.win,
+      dice: Math.max(1, Math.min(6, Number(p.dice) || 1)),
+      log: logOf(s).concat(p.logs || []).slice(-60),
+      seq: seqOf(s) + 1,
+      pending: null
+    };
+    if (p.win && p.winner) next.winner = p.winner;
+
+    Store.d.chess = next;
+    closeCardModal();
+    render();
+
+    settlingIds[pid] = Store.saveNow().catch(() => {}).finally(() => {
+      delete settlingIds[pid];
+      render();
+    });
+
+    if (p.win) {
+      const sseq = next.seq;
+      winShownSeq = sseq;
+      if (isChessView()) openWinModal(p.winner);
+    } else if (p.nextExtra && isChessView()) {
+      App.toast("抽到再来一次，还是 " + nameOf(p.who) + " 掷");
+    } else if (!p.nextExtra && isChessView()) {
+      App.toast("轮到 " + nameOf(next.turn) + " 了");
+    }
+
+    return settlingIds[pid];
+  }
+
+  /* ---------- 云端同步过来时驱动棋盘流程 ---------- */
+  function syncFlow() {
+    const s = state();
+    const p = s.pending || null;
+
+    // 棋局被重开或这一步已被结算：关掉本机对应的任务卡弹窗
+    if (modalMoveId && modalMoveId.indexOf("win:") !== 0) {
+      const stillPendingSame = !!(p && p.id === modalMoveId);
+      if (!stillPendingSame) {
+        closeCardModal();
+        if (!p && isChessView() && !s.over) App.toast("这一步已完成，轮到 " + nameOf(s.turn));
+      }
+    }
+
+    if (p && !s.over) {
+      if (!playedIds[p.id] && animatingId !== p.id) {
+        const age = Date.now() - Number(p.createdAt || Date.now());
+        if (age < STALE_MS) {
+          playPending(p);
+          return;
+        } else {
+          // 离线了一段时间再回来：直接对齐位置，不重播动画
+          playedIds[p.id] = true;
+          if (p.hasCard && !dismissedIds[p.id] && isChessView()) openCardModal(p);
+          else if (!p.hasCard) { settlePending(p.id); return; }
+        }
+      } else if (p.hasCard && playedIds[p.id] && modalMoveId !== p.id && !dismissedIds[p.id]) {
+        if (isChessView()) openCardModal(p);
+        else if (!notifiedIds[p.id]) {
+          notifiedIds[p.id] = true;
+          App.toast("飞行棋有新任务卡，点底部「飞行棋」查看");
+        }
+      } else if (!p.hasCard && playedIds[p.id] && Date.now() - Number(p.createdAt || 0) > 12000) {
+        // 对方在没卡片的步骤中途关了页面，12 秒后本机兜底结算（幂等）
+        settlePending(p.id);
+        return;
+      }
+    } else if (s.over) {
+      const sseq = seqOf(s);
+      if (winShownSeq !== sseq && isChessView()) {
+        winShownSeq = sseq;
+        openWinModal(s.winner || s.turn);
+      }
+    }
+
+    render();
+  }
+
+  /* ---------- 本机操作 ---------- */
+  function roll() {
+    const s = state();
+    if (animatingId) return;
+    if (s.over) { restart(); return; }
+    if (s.pending) { App.toast("这一步还没结算完，先完成任务卡吧"); return; }
+
+    if (Store.isLoggedIn() && s.turn !== mySide) {
+      App.toast("现在轮到 " + nameOf(s.turn) + "，点上方「" + nameOf(mySide) + "」切换身份仅限拿错手机时");
+      return;
+    }
+
+    const who = s.turn === "b" ? "b" : "a";
+    const dice = 1 + Math.floor(Math.random() * 6);
+    const plan = computeStep(s, who, dice);
+    const pending = Object.assign({
+      id: makeMoveId(),
+      creator: deviceId(),
+      who: who,
+      dice: dice,
+      createdAt: Date.now()
+    }, plan);
+
+    Store.d.chess = Object.assign({}, s, {
+      a: s.a || 0, b: s.b || 0, turn: s.turn || "a", over: false,
+      log: logOf(s), seq: seqOf(s) + 1, pending: pending
+    });
+    Store.saveNow().catch(() => {});
+    playPending(pending);
   }
 
   function restart() {
-    Store.d.chess = { a: 0, b: 0, turn: "a", over: false, log: [] };
-    Store.save();
-    extraRoll = false;
-    busy = false;
+    const s = state();
+    closeCardModal();
+    Store.d.chess = {
+      a: 0, b: 0, turn: "a", over: false,
+      log: [], seq: seqOf(s) + 1, pending: null
+    };
+    Object.keys(playedIds).forEach(k => { delete playedIds[k]; });
+    winShownSeq = -1;
     render();
-    App.toast("新的一局，开始");
+    Store.saveNow().catch(() => {});
+  }
+
+  function setMySide(side) {
+    if (side !== "a" && side !== "b") return;
+    mySide = side;
+    try { localStorage.setItem(SIDE_KEY, side); } catch (e) {}
+    render();
+  }
+
+  function bind() {
+    App.$("#btnRoll").addEventListener("click", roll);
+    App.$("#btnChessReset").addEventListener("click", () => {
+      App.modal({
+        title: "重新开一局？",
+        text: "两边手机上的棋子都会回到起点。",
+        actions: [
+          { label: "先不重开", primary: true },
+          { label: "重新开", onClick: restart }
+        ]
+      });
+    });
+
+    App.$("#sideA").addEventListener("click", () => setMySide("a"));
+    App.$("#sideB").addEventListener("click", () => setMySide("b"));
+
+    App.$("#btnOpenPending").addEventListener("click", () => {
+      const p = state().pending;
+      if (!p || !p.hasCard) return;
+      delete dismissedIds[p.id];
+      openCardModal(p);
+      render();
+    });
+
+    App.$("#btnSkipPending").addEventListener("click", () => {
+      const p = state().pending;
+      if (!p) return;
+      delete dismissedIds[p.id];
+      settlePending(p.id);
+    });
+
+    // 云端同步一回来就驱动棋盘（即使弹窗打开也检查是否要关弹窗/对齐位置）
+    window.addEventListener("weweb:applied", () => syncFlow());
+
+    // 棋局面板兜底心跳：覆盖对方超时未确认、无卡片步骤超时等场景
+    setInterval(() => {
+      if (App.currentView() === "chess") syncFlow();
+    }, 3000);
   }
 
   function init() {
-    App.$("#btnRoll").onclick = roll;
-    App.$("#btnChessReset").onclick = () => {
-      App.modal({
-        eyebrow: "重开",
-        title: "这一局的进度会清掉",
-        text: "棋子和记录都会回到起点。",
-        actions: [{ label: "算了" }, { label: "重开", primary: true, onClick: restart }]
-      });
-    };
-    App.registerView("chess", { render: render });
+    bind();
+    App.registerView("chess", {
+      render: () => { syncFlow(); }
+    });
+    render();
   }
 
-  return { init, render };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  return {
+    init,
+    // 供自动化测试调用纯逻辑（不影响正常游戏）
+    _test: { computeStep, makeMoveId }
+  };
 })();
+
