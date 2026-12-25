@@ -37,7 +37,7 @@ window.Store = (function () {
       box: { date: "", index: -1, opened: false, doneDates: [] },
       calm: [], // 只存本机
       wishes: [],
-      pet: { fedDate: "", feedCount: 0 },
+      pet: { fedDate: "", feedCount: 0, petSeq: 0, skin: "cream", gesture: null },
       chess: null,
       tasks: { truth: "", dare: "", intimate: "" },
       _meta: {},
@@ -386,14 +386,14 @@ window.Store = (function () {
   function startPolling() {
     stopPolling();
     let lastRun = Date.now();
-    // 每秒检查一次是否到轮询时间：飞行棋页或有未结算棋步时 2 秒一次，平时 15 秒一次。
+    // 每秒检查一次是否到轮询时间：飞行棋页或有未结算棋步时 2 秒一次，平时 4.5 秒一次（隔空互动及时送达）。
     // 弹窗打开时仍继续后台拉取（页面 DOM 有 weweb:applied 的弹窗保护，不会被重绘打断）。
     pollTimer = setInterval(() => {
       if (!token || document.hidden) { lastRun = Date.now(); return; }
       const chessEl = document.getElementById("view-chess");
       const inChess = !!(chessEl && chessEl.classList.contains("is-active"));
       const hasPending = !!(api.d && api.d.chess && api.d.chess.pending);
-      const gap = (inChess || hasPending) ? 2000 : 15000;
+      const gap = (inChess || hasPending) ? 2000 : 4500;
       if (Date.now() - lastRun >= gap) {
         lastRun = Date.now();
         syncNow();

@@ -123,6 +123,8 @@ window.App = (function () {
       $("#dayNum").textContent = "—";
       $("#heroSub").textContent = "在设置里填上你们的开始日期吧";
     }
+    const heroNamesEl = $("#heroNames");
+    if (heroNamesEl) heroNamesEl.textContent = (p.aName || "我") + "  ♥  " + (p.bName || "TA");
 
     // 下次见面
     const meetNum = $("#meetNum"), meetSub = $("#meetSub");
