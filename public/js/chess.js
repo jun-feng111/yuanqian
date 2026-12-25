@@ -23,8 +23,26 @@ window.Chess = (function () {
   let modalHandle = null;
   let modalMoveId = null;
   let winShownSeq = -1;
+  let selectedProps = { six: false, swap: false };
+  let chessInited = false;
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function sfx(name) { if (window.SoundFx) SoundFx.play(name); }
+  function defaultItems() {
+    return { a: { six: 2, swap: 1, shield: 1 }, b: { six: 2, swap: 1, shield: 1 } };
+  }
+  function itemsOf(s) {
+    const def = defaultItems();
+    if (!s || !s.items) return def;
+    const pick = (o, d) => ({
+      six: o && o.six != null ? Math.max(0, Math.min(30, Number(o.six) || 0)) : d.six,
+      swap: o && o.swap != null ? Math.max(0, Math.min(30, Number(o.swap) || 0)) : d.swap,
+      shield: o && o.shield != null ? Math.max(0, Math.min(30, Number(o.shield) || 0)) : d.shield
+    });
+    return { a: pick(s.items.a, def.a), b: pick(s.items.b, def.b) };
+  }
+  function cloneItems(items) { return JSON.parse(JSON.stringify(itemsOf({ items: items }))); }
 
   function readSide() {
     try {
@@ -74,13 +92,21 @@ window.Chess = (function () {
   }
 
   function tasksFor(type) {
+    const level = (Store.d.tasks && Store.d.tasks.level) || "sweet";
+    if (window.HeatUtil) return HeatUtil.pool(type, level);
     const custom = ((Store.d.tasks && Store.d.tasks[type]) || "").split("\n").map(s => s.trim()).filter(Boolean);
     const pool = custom.length ? custom : (DATA[type] || []);
     return pool.length ? pool : ["这一格的任务还没写，去设置里加两条吧。"];
   }
 
+  function personalizeCard(text, actorWho) {
+    if (window.HeatUtil) return HeatUtil.personalize(text, actorWho);
+    return String(text || "");
+  }
+
   /* ---------- 纯计算：一步的所有结果（不碰 DOM、不随机第二次） ---------- */
-  function computeStep(s, who, dice) {
+  function computeStep(s, who, dice, opts) {
+    opts = opts || {};
     const startA = Number(s.a || 0), startB = Number(s.b || 0);
     const pos = { a: startA, b: startB };
     const whoName = nameOf(who);
@@ -104,7 +130,7 @@ window.Chess = (function () {
       cardKind = "task";
       cardEyebrow = meta.label + " · 第 " + posNow + " 格";
       const pool = tasksFor(type);
-      cardTitle = App.pick(pool) || pool[0];
+      cardTitle = personalizeCard(App.pick(pool) || pool[0], who);
       logs.push("<b>" + App.esc(whoName) + "</b> 抽到了「" + App.esc(meta.label) + "」任务");
     } else if (type === "moveF") {
       pos[who] = Math.min(END, pos[who] + 2);
@@ -138,6 +164,14 @@ window.Chess = (function () {
       }
     } else if (type === "rest") {
       logs.push("<b>" + App.esc(whoName) + "</b> 在休息格待了一轮");
+    }
+
+    if (opts.trickBack && posNow < END) {
+      const foe = who === "a" ? "b" : "a";
+      if (pos[foe] > 0) {
+        pos[foe] = Math.max(0, pos[foe] - 2);
+        logs.push("<b>" + App.esc(whoName) + "</b> 使了个坏：对手后退 2 格到" + posText(pos[foe]));
+      }
     }
 
     return pack(false, null);
@@ -302,6 +336,9 @@ window.Chess = (function () {
       }
     }
 
+    renderItems(s);
+    renderHeat();
+
     const log = App.$("#chessLog");
     log.innerHTML = logOf(s).slice().reverse().map(item => "<li>" + item + "</li>").join("") ||
       '<li class="muted">还没开始，掷第一把吧。</li>';
@@ -329,6 +366,7 @@ window.Chess = (function () {
   function openCardModal(p) {
     if (modalMoveId === p.id) return;
     closeCardModal();
+    const s = state();
 
     const otherOpen = !App.$("#modal").hidden;
     if (otherOpen) return; // 用户正看着别的弹窗，不打断，横幅可点开
@@ -360,6 +398,17 @@ window.Chess = (function () {
             Stage3D.chessGesture(kind, { giver: p.who, names: [nameOf("a"), nameOf("b")] });
           } catch (e) {}
           App.toast("小人开始表演啦，点上方横幅「查看」回来完成卡片");
+        }
+      });
+    }
+    const shieldLeft = itemsOf(s)[p.who] ? itemsOf(s)[p.who].shield : 0;
+    if (isTask && shieldLeft > 0) {
+      actions.push({
+        label: "🛡️ 用护盾免做（剩 " + shieldLeft + "）",
+        onClick: () => {
+          modalHandle = null;
+          modalMoveId = null;
+          settlePending(p.id, true);
         }
       });
     }
@@ -414,6 +463,7 @@ window.Chess = (function () {
   }
 
   async function animateDie(finalFace) {
+    sfx("dice");
     const die = App.$("#die");
     if (!die) return;
     die.classList.add("is-rolling");
@@ -449,6 +499,7 @@ window.Chess = (function () {
         curWho += dir;
         if (who === "a") animStep(curWho, otherPos);
         else animStep(otherPos, curWho);
+        sfx("step");
         await sleep(125);
       }
 
@@ -484,7 +535,7 @@ window.Chess = (function () {
   }
 
   /* ---------- 结算（幂等：任意一方点一次或同时点都安全） ---------- */
-  function settlePending(pid) {
+  function settlePending(pid, useShield) {
     const s = state();
     if (!s.pending || s.pending.id !== pid) {
       if (modalMoveId === pid) closeCardModal();
@@ -494,17 +545,34 @@ window.Chess = (function () {
     if (settlingIds[pid]) return settlingIds[pid];
 
     const p = s.pending;
+    const nextItems = cloneItems(s.items);
+    const extraLogs = [];
+    if (useShield && isTaskPending(p) && nextItems[p.who] && nextItems[p.who].shield > 0) {
+      nextItems[p.who].shield--;
+      extraLogs.push("<b>" + App.esc(nameOf(p.who)) + "</b> 用了一张免做护盾，免做了这张任务卡");
+      sfx("chime");
+    }
+    // 幸运卡补给护盾
+    if (!useShield && Array.isArray(p.logs) && p.logs.some(l => l.indexOf("护盾 +1") !== -1)) {
+      nextItems[p.who].shield = Math.min(9, (nextItems[p.who].shield || 0) + 1);
+    }
     const next = {
       a: Math.max(0, Math.min(END, Number(p.finalA) || 0)),
       b: Math.max(0, Math.min(END, Number(p.finalB) || 0)),
       turn: p.nextTurn === "b" ? "b" : "a",
       over: !!p.win,
       dice: Math.max(1, Math.min(6, Number(p.dice) || 1)),
-      log: logOf(s).concat(p.logs || []).slice(-60),
+      items: nextItems,
+      log: logOf(s).concat(p.logs || []).concat(extraLogs).slice(-60),
       seq: seqOf(s) + 1,
       pending: null
     };
     if (p.win && p.winner) next.winner = p.winner;
+
+    // 双人共同完成一张任务卡（非护盾免做）：小团子也蹭一颗甜草莓成长
+    if (!useShield && isTaskPending(p) && window.Pet && Pet.reward) {
+      try { Pet.reward(true); } catch (e) {}
+    }
 
     Store.d.chess = next;
     closeCardModal();
@@ -576,6 +644,48 @@ window.Chess = (function () {
     render();
   }
 
+  function isTaskPending(p) { return !!(p && p.hasCard && p.cardKind !== "lucky"); }
+
+  /* ---------- 道具栏与尺度切换 ---------- */
+  function renderItems(s) {
+    const box = App.$("#chessItemsBar");
+    if (!box) return;
+    const curItems = itemsOf(s || state());
+    const owner = Store.isLoggedIn() ? mySide : (s && s.turn === "b" ? "b" : "a");
+    const inv = curItems[owner] || { six: 0, swap: 0, shield: 0 };
+    const lockByTurn = !!(s && !s.over && !s.pending && s.turn !== owner);
+
+    box.innerHTML =
+      '<div class="ci-head"><span class="ci-title">🎒 道具卡</span><span class="ci-owner">' + App.esc(nameOf(owner)) + " 的背包（重开补给）</span></div>" +
+      '<div class="ci-row">' +
+      '<button type="button" class="ci-btn' + (selectedProps.six ? " is-armed" : "") + (inv.six <= 0 ? " is-empty" : "") + '" data-cprop="six" title="下一次掷骰必定出 6 点">' +
+      '<span class="ci-ico">🎲</span><span class="ci-name">必出6</span><span class="ci-num">×' + inv.six + "</span></button>" +
+      '<button type="button" class="ci-btn' + (selectedProps.swap ? " is-armed" : "") + (inv.swap <= 0 ? " is-empty" : "") + '" data-cprop="swap" title="本步照常掷骰，额外让对手后退 2 格">' +
+      '<span class="ci-ico">🌀</span><span class="ci-name">使个坏</span><span class="ci-num">×' + inv.swap + "</span></button>" +
+      '<button type="button" class="ci-btn ci-shield" data-cprop="shield" title="抽到任务卡时可用，免做一次任务">' +
+      '<span class="ci-ico">🛡️</span><span class="ci-name">免做盾</span><span class="ci-num">×' + inv.shield + "</span></button>" +
+      "</div>" +
+      ((selectedProps.six || selectedProps.swap) ? '<p class="ci-armed-tip">' + (lockByTurn ? "已装好道具，轮到你掷时自动生效" : (selectedProps.six ? "已装填：下一次必掷 6 点" : "已装填：对手本步后退 2 格")) + "</p>" : "");
+  }
+
+  function renderHeat() {
+    const bar = App.$("#chessHeatBar");
+    if (!bar || !window.HeatUtil) return;
+    const cur = HeatUtil.current();
+    bar.innerHTML =
+      '<div class="chess-heat-left">' + (DATA.heatLevels || []).map(h =>
+        '<button type="button" class="heat-pill heat-' + h.k + (cur === h.k ? " is-active" : "") + '" data-cheat="' + h.k + '">' + h.emoji + " " + h.name + "</button>"
+      ).join("") + "</div>" +
+      '<button type="button" class="btn btn-mini btn-ghost chess-edit-tasks" id="btnChessCustomTasks">✏️ 题库</button>';
+    bar.querySelectorAll("[data-cheat]").forEach(b => {
+      b.onclick = () => {
+        HeatUtil.set(b.getAttribute("data-cheat"), () => { renderHeat(); render(); });
+      };
+    });
+    const ed = bar.querySelector("#btnChessCustomTasks");
+    if (ed) ed.onclick = () => { if (window.Play) Play.openTaskEditor(); };
+  }
+
   /* ---------- 本机操作 ---------- */
   function roll() {
     const s = state();
@@ -589,8 +699,15 @@ window.Chess = (function () {
     }
 
     const who = s.turn === "b" ? "b" : "a";
-    const dice = 1 + Math.floor(Math.random() * 6);
-    const plan = computeStep(s, who, dice);
+    const nextItems = cloneItems(s.items);
+    const useSix = selectedProps.six && nextItems[who].six > 0;
+    const useSwap = selectedProps.swap && nextItems[who].swap > 0;
+    if (useSix) nextItems[who].six--;
+    if (useSwap) nextItems[who].swap--;
+    selectedProps = { six: false, swap: false };
+
+    const dice = useSix ? 6 : (1 + Math.floor(Math.random() * 6));
+    const plan = computeStep(s, who, dice, { trickBack: useSwap });
     const pending = Object.assign({
       id: makeMoveId(),
       creator: deviceId(),
@@ -601,6 +718,7 @@ window.Chess = (function () {
 
     Store.d.chess = Object.assign({}, s, {
       a: s.a || 0, b: s.b || 0, turn: s.turn || "a", over: false,
+      items: nextItems,
       log: logOf(s), seq: seqOf(s) + 1, pending: pending
     });
     Store.saveNow().catch(() => {});
@@ -610,12 +728,15 @@ window.Chess = (function () {
   function restart() {
     const s = state();
     closeCardModal();
+    selectedProps = { six: false, swap: false };
     Store.d.chess = {
       a: 0, b: 0, turn: "a", over: false,
+      items: defaultItems(),
       log: [], seq: seqOf(s) + 1, pending: null
     };
     Object.keys(playedIds).forEach(k => { delete playedIds[k]; });
     winShownSeq = -1;
+    sfx("flip");
     render();
     Store.saveNow().catch(() => {});
   }
@@ -629,6 +750,30 @@ window.Chess = (function () {
 
   function bind() {
     App.$("#btnRoll").addEventListener("click", roll);
+
+    const propBar = App.$("#chessItemsBar");
+    if (propBar) propBar.addEventListener("click", e => {
+      const b = e.target.closest("[data-cprop]");
+      if (!b) return;
+      const kind = b.getAttribute("data-cprop");
+      const owner = Store.isLoggedIn() ? mySide : (state().turn === "b" ? "b" : "a");
+      const inv = itemsOf(state())[owner];
+      if (kind === "six") {
+        if (inv.six <= 0) { App.toast("「必出 6」用完啦，重开一局会补满"); return; }
+        selectedProps.six = !selectedProps.six;
+        if (selectedProps.six) selectedProps.swap = false;
+      } else if (kind === "swap") {
+        if (inv.swap <= 0) { App.toast("「使个坏」用完啦，重开一局会补满"); return; }
+        selectedProps.swap = !selectedProps.swap;
+        if (selectedProps.swap) selectedProps.six = false;
+      } else if (kind === "shield") {
+        App.toast("免做盾剩 " + inv.shield + " 张：踩到任务格后，在弹出的卡片里点「用护盾免做」");
+        renderItems(state());
+        return;
+      }
+      sfx("pop");
+      renderItems(state());
+    });
     App.$("#btnChessReset").addEventListener("click", () => {
       App.modal({
         title: "重新开一局？",
@@ -674,6 +819,8 @@ window.Chess = (function () {
   }
 
   function init() {
+    if (chessInited) return;
+    chessInited = true;
     bind();
     App.registerView("chess", {
       render: () => { ensureChess3D(); syncFlow(); }
@@ -690,8 +837,10 @@ window.Chess = (function () {
 
   return {
     init,
+    setMySide,
+    renderHeat,
     // 供自动化测试调用纯逻辑（不影响正常游戏）
-    _test: { computeStep, makeMoveId }
+    _test: { computeStep, makeMoveId, itemsOf }
   };
 })();
 

@@ -4,7 +4,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 const MAX_BODY = 2_000_000;
 const MAX_STATE_CHARS = 1_500_000;
-const MAX_PHOTO_CHARS = 450_000;
+const MAX_PHOTO_CHARS = 1_200_000; // 图片压缩后约 340KB，20 秒 WAV 语音约 850KB，均低于此上限
 const CHUNK_SIZE = 30_000;
 const TOKEN_TTL = 180 * 24 * 3600; // 令牌有效期 180 天
 
@@ -228,8 +228,9 @@ async function handlePutPhoto(request, env) {
   const data = String((body && body.data) || "");
 
   if (!/^[A-Za-z0-9_-]{6,80}$/.test(id)) return json(request, { error: "照片 id 不合法" }, 400);
-  if (!data || data.length > MAX_PHOTO_CHARS || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) {
-    return json(request, { error: "照片格式或大小不符合要求" }, 400);
+  const mediaRe = /^data:(?:image\/(?:jpeg|png|webp)|audio\/(?:webm|mp4|mpeg|ogg|wav|x-m4a))(?:;codecs=[A-Za-z0-9._-]+)?;base64,[A-Za-z0-9+/=]+$/;
+  if (!data || data.length > MAX_PHOTO_CHARS || !mediaRe.test(data)) {
+    return json(request, { error: "照片/语音格式或大小不符合要求" }, 400);
   }
 
   // 分块存 D1，绕开单条 SQL 100KB 上限，且放在同一 batch 事务里

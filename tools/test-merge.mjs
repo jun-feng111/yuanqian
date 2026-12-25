@@ -305,4 +305,187 @@ await test("接口：服务端 /api/state 保存并下发 pet.skin 与隔空 ges
   assert.equal(got.json.data.pet.gesture.from, "b");
 });
 
+/* ---------- 新一轮：情感连接 / 默契题 / 猜拳 / 语音 / 胶囊 / 口味档案 ---------- */
+
+await test("新数据：toShared 白名单清洗新列表与 tasks.level、剔除额外字段", () => {
+  const s = M.toShared({
+    tasks: { truth: "x", level: "hot", bad: 1 },
+    misses: [{ id: "m0001", from: "b", ts: 10, hack: "x" }],
+    signals: [{ id: "s0001", kind: "comfort", from: "a", reply: "love", ts: 10 }],
+    capsules: [{ id: "c0001", title: "一年后的信", text: "亲爱的", openDate: "2027-12-25", from: "a", ts: 10 }],
+    careDates: [{ id: "d0001", title: "生理期", date: "2026-12-30", repeat: "monthly", cat: "care", tip: "红糖水", ts: 1 }],
+    tastes: [
+      { id: "taste-a", like: "潮汕牛肉火锅", avoid: "香菜", drink: "无糖美式" },
+      { id: "taste-hack", like: "注入" }
+    ]
+  });
+  assert.equal(s.tasks.level, "hot");
+  assert.equal(s.tasks.bad, undefined);
+  assert.equal(s.misses[0].from, "b");
+  assert.equal(s.misses[0].hack, undefined);
+  assert.equal(s.signals[0].reply, "love");
+  assert.equal(s.capsules[0].openDate, "2027-12-25");
+  assert.equal(s.careDates[0].repeat, "monthly");
+  assert.equal(s.tastes.length, 1, "非法 id 的 tastes 行被丢弃");
+  assert.equal(s.tastes[0].avoid, "香菜");
+  assert.deepEqual(M.toShared({ tasks: { level: "porn<script>" } }).tasks.level, "sweet");
+});
+
+await test("信号：两台手机同时发信号不丢，回应写回同一条后旧数据盖不掉回应", () => {
+  const base = { signals: [] };
+  const a = { signals: [{ id: "sigA001", kind: "hug", from: "a", ts: 100, updatedAt: 100 }] };
+  const b = { signals: [{ id: "sigB002", kind: "tired", from: "b", ts: 110, updatedAt: 110 }] };
+  const both = M.mergeShared(a, b).signals;
+  assert.equal(both.length, 2);
+
+  const bReplied = { signals: [{ id: "sigA001", kind: "hug", from: "a", ts: 100, updatedAt: 200, reply: "hug", replyAt: 200 }] };
+  const merged = M.mergeShared(a, bReplied); // a 是旧的未回应版本
+  assert.equal(merged.signals.find(x => x.id === "sigA001").reply, "hug");
+  assert.ok(base.signals.length === 0);
+});
+
+await test("口味档案：A 改自己行、B 改自己行并发保存互不覆盖", () => {
+  const a = { tastes: [{ id: "taste-a", like: "螺蛳粉", avoid: "葱", updatedAt: 500, ts: 1 }, { id: "taste-b", like: "旧的", avoid: "", updatedAt: 100, ts: 1 }] };
+  const b = { tastes: [{ id: "taste-a", like: "", avoid: "", updatedAt: 100, ts: 1 }, { id: "taste-b", like: "蛋糕", avoid: "香菜", updatedAt: 600, ts: 1 }] };
+  const m = M.mergeShared(a, b);
+  assert.equal(m.tastes.find(x => x.id === "taste-a").like, "螺蛳粉");
+  assert.equal(m.tastes.find(x => x.id === "taste-b").avoid, "香菜");
+});
+
+await test("默契题：双方同时作答各自答案都保留；同时结算战绩幂等不翻倍且满足交换律", () => {
+  const baseStats = { match: 4, total: 10 };
+  const A = { tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 3, aPick: 0, bPick: -1, aGuess: 1, bGuess: -1, seq: 5, stats: baseStats } };
+  const B = { tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 3, aPick: -1, bPick: 1, aGuess: -1, bGuess: 0, seq: 5, stats: baseStats } };
+  const m1 = M.mergeShared(A, B).tacit;
+  const m2 = M.mergeShared(B, A).tacit;
+  assert.deepEqual(m1, m2, "mergeTacit 满足交换律");
+  assert.equal(m1.aPick, 0);
+  assert.equal(m1.bPick, 1);
+  assert.equal(m1.aGuess, 1);
+  assert.equal(m1.bGuess, 0);
+
+  // 两台看到双方答齐后同时把战绩 +1，合并后只加一次
+  const settledA = { tacit: { ...m1, seq: 6, lastCountedDate: "2026-12-25", stats: { match: 5, total: 11 } } };
+  const settledB = { tacit: { ...m1, seq: 6, lastCountedDate: "2026-12-25", stats: { match: 5, total: 11 } } };
+  const st = M.mergeShared(settledA, settledB).tacit;
+  assert.deepEqual(st.stats, { match: 5, total: 11 });
+  assert.equal(st.lastCountedDate, "2026-12-25");
+
+  // 换一道新题（不同 rk 且 seq 更大）清空双方作答
+  const nextQ = { tacit: { date: "2026-12-25", rk: "2026-12-25#next", qid: 8, aPick: -1, bPick: -1, seq: 7, stats: { match: 5, total: 11 } } };
+  const nextM = M.mergeShared(settledA, nextQ).tacit;
+  assert.equal(nextM.qid, 8);
+  assert.equal(nextM.aPick, -1);
+});
+
+await test("选择索引安全：null/空串/布尔值不会被 Number() 当成 0（误选 A 项）", () => {
+  const shared = M.toShared({
+    tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 3, aPick: null, bPick: "", aGuess: false, bGuess: "0", seq: 2, stats: { match: 1, total: 2 } },
+    rps: { round: 1, aPick: null, bPick: "", seq: 2 }
+  });
+  assert.equal(shared.tacit.aPick, -1);
+  assert.equal(shared.tacit.bPick, -1);
+  assert.equal(shared.tacit.aGuess, -1);
+  assert.equal(shared.rps.aPick, -1);
+  assert.equal(shared.rps.bPick, -1);
+
+  // 老数据里如果已经混入 0 也不该覆盖；但正常一方为 -1、另一方选 1 时合并必须为 1 而不是 0
+  const a = { tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 3, aPick: -1, bPick: -1, seq: 3 }, rps: { round: 1, aPick: -1, bPick: -1, seq: 3 } };
+  const b = { tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 3, aPick: null, bPick: null, seq: 3 }, rps: { round: 1, aPick: null, bPick: 1, seq: 3 } };
+  const m = M.mergeShared(a, b);
+  assert.equal(m.tacit.aPick, -1);
+  assert.equal(m.tacit.bPick, -1);
+  assert.equal(m.rps.aPick, -1);
+  assert.equal(m.rps.bPick, 1);
+});
+
+await test("猜拳：同时出拳双方保留、同时判胜幂等、跨轮合并取轮次大者且交换律成立", () => {
+  const A = { rps: { round: 3, aPick: 0, bPick: -1, settledRound: 2, seq: 10, score: { a: 1, b: 1, d: 0 } } };
+  const B = { rps: { round: 3, aPick: -1, bPick: 2, settledRound: 2, seq: 10, score: { a: 1, b: 1, d: 0 } } };
+  const m = M.mergeShared(A, B).rps;
+  assert.equal(m.aPick, 0);
+  assert.equal(m.bPick, 2);
+  // A 石头(0) 对 B 布(2)：B 赢，双方同时写 score.b + 1
+  const sA = { rps: { ...m, settledRound: 3, seq: 11, score: { a: 1, b: 2, d: 0 } } };
+  const sB = { rps: { ...m, settledRound: 3, seq: 11, score: { a: 1, b: 2, d: 0 } } };
+  assert.equal(M.mergeShared(sA, sB).rps.score.b, 2, "同一局并发结算比分只加 1");
+
+  // A 已开第 4 轮并出拳，B 还在第 3 轮出拳 -> 保留第 4 轮新局
+  const r4 = { rps: { round: 4, aPick: 1, bPick: -1, settledRound: 3, seq: 12, score: { a: 1, b: 2, d: 0 } } };
+  assert.deepEqual(M.mergeShared(r4, B).rps, M.mergeShared(B, r4).rps);
+  assert.equal(M.mergeShared(r4, B).rps.round, 4);
+  assert.equal(M.mergeShared(r4, B).rps.aPick, 1);
+  assert.equal(M.mergeShared(r4, B).rps.bPick, -1);
+});
+
+await test("在线心跳：presence 按 a、b 各自取最新时间戳合并", () => {
+  const m = M.mergeShared({ presence: { a: 1000, b: 500 } }, { presence: { a: 800, b: 1200 } }).presence;
+  assert.deepEqual(m, { a: 1000, b: 1200 });
+});
+
+await test("飞行棋道具：items 清洗保留 0 库存，旧 seq 不能回滚已消耗的道具", () => {
+  const s = M.toShared({ chess: { a: 3, b: 2, turn: "b", seq: 20, items: { a: { six: 0, swap: 0, shield: 0 }, b: { six: 2, swap: 1, shield: 1 } } } });
+  assert.deepEqual(s.chess.items.a, { six: 0, swap: 0, shield: 0 }, "用完为 0 不能被默认值替换");
+  const oldChess = { chess: { a: 0, b: 0, turn: "a", seq: 19, items: { a: { six: 2, swap: 1, shield: 1 }, b: { six: 2, swap: 1, shield: 1 } } } };
+  const m = M.mergeShared(oldChess, s);
+  assert.equal(m.chess.seq, 20);
+  assert.equal(m.chess.items.a.six, 0);
+});
+
+await test("接口：新共享字段经 Worker /api/state 读写与并发合并后完整下发", async () => {
+  const put = await api("PUT", "/api/state", {
+    data: {
+      signals: [{ id: "srvSig001", kind: "hug", from: "b", ts: 12345, updatedAt: 12345 }],
+      misses: [{ id: "srvMiss01", from: "b", ts: 12346, updatedAt: 12346 }],
+      tacit: { date: "2026-12-25", rk: "2026-12-25", qid: 1, aPick: 1, seq: 3, stats: { match: 1, total: 1 } },
+      tasks: { level: "flirty" }
+    }
+  }, token);
+  assert.equal(put.status, 200);
+  const get = await api("GET", "/api/state", undefined, token);
+  assert.equal(get.json.data.signals.some(s => s.id === "srvSig001"), true);
+  assert.equal(get.json.data.misses.some(s => s.id === "srvMiss01"), true);
+  assert.equal(get.json.data.tacit.aPick, 1);
+  assert.equal(get.json.data.tasks.level, "flirty");
+});
+
+await test("语音：webm/opus 与 wav 音频 dataURL 可分块上传下载，非媒体类型被拒", async () => {
+  const webm = "data:audio/webm;codecs=opus;base64," + "G".repeat(90000);
+  const r1 = await api("POST", "/api/photo", { id: "audio_test_webm_01", data: webm }, token);
+  assert.equal(r1.status, 200);
+  const g1 = await api("GET", "/api/photo/audio_test_webm_01", undefined, token);
+  assert.equal(g1.json.data, webm);
+
+  const wav = "data:audio/wav;base64," + "UklGRg==";
+  const r2 = await api("POST", "/api/photo", { id: "audio_test_wav_01", data: wav }, token);
+  assert.equal(r2.status, 200);
+
+  const bad = await api("POST", "/api/photo", { id: "audio_test_bad_01", data: "data:text/html;base64,PHNjcmlwdD5hd2FpdCg8L3NjcmlwdD4=" }, token);
+  assert.equal(bad.status, 400, "脚本内容伪装 dataURL 必须拒绝");
+
+  // 20 秒 16kHz WAV 的 base64 长度约 853,333 字符，必须能分块上传下载
+  const wav20s = "data:audio/wav;base64," + Buffer.from(new Uint8Array(640000)).toString("base64");
+  assert.ok(wav20s.length > 850000, "测试样本足够接近 20 秒语音体积");
+  const rBig = await api("POST", "/api/photo", { id: "audio_test_20s_01", data: wav20s }, token);
+  assert.equal(rBig.status, 200, "20 秒语音上传应成功");
+  const gBig = await api("GET", "/api/photo/audio_test_20s_01", undefined, token);
+  assert.equal(gBig.json.data, wav20s, "20 秒语音完整取回");
+
+  // 超过 1.2MB 上限仍拒绝
+  const tooBig = "data:audio/wav;base64," + "A".repeat(1_210_000);
+  const rOver = await api("POST", "/api/photo", { id: "audio_test_over_01", data: tooBig }, token);
+  assert.equal(rOver.status, 400, "超过 1.2MB 应被服务端拒绝");
+});
+
 console.log("\n全部通过：" + passed + " 项测试");
+
+
+await test("选择清洗：bPick/aPick 为 null、空串、布尔值时绝不误当成选了 A(0)，且双方未选不会自动揭晓", () => {
+  for (const bad of [null, "", false, undefined]) {
+    const s = M.toShared({ tacit: { aPick: 1, bPick: bad, rk: "x1", seq: 1 }, rps: { aPick: 0, bPick: bad } });
+    assert.equal(s.tacit.bPick, -1);
+    assert.equal(s.rps.bPick, -1);
+    const merged = M.mergeShared({ tacit: { aPick: 1, bPick: bad, rk: "x1", seq: 2 } }, s);
+    assert.equal(merged.tacit.bPick, -1, "一方选 B、另一方为 null 时 bPick 必须仍是未作答 -1");
+  }
+});

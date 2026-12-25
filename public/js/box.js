@@ -73,6 +73,7 @@ window.Box = (function () {
       b.opened = true;
       Store.save();
       App.$("#flipCard").classList.add("is-open");
+      if (window.SoundFx) SoundFx.play("flip");
     }, 320);
   }
 
@@ -80,6 +81,7 @@ window.Box = (function () {
     const b = ensureToday();
     b.opened = !b.opened;
     Store.save();
+    if (window.SoundFx) SoundFx.play("flip");
     paintCard();
   }
 
@@ -114,11 +116,12 @@ window.Box = (function () {
         paintDots();
         paintCard();
         if (window.Pet) Pet.onAction();
+        if (window.SoundFx) SoundFx.play("chime");
         App.toast("打卡成功");
       }
     };
 
-    App.registerView("box", { render: render });
+    App.registerView("box", { render: () => { render(); if (window.Play) Play.render(); } });
   }
 
   return { init, render, openToday };

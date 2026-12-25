@@ -13,7 +13,7 @@ window.Store = (function () {
   const PPHOTO_PREFIX = "weweb.pphoto.";
 
   const Merge = window.WewebMerge;
-  const SHARED_KEYS = ["profile", "box", "pet", "chess", "tasks", "entries", "wishes", "deleted", "_meta"];
+  const SHARED_KEYS = Merge.SCALARS.concat(Merge.LISTS, ["deleted", "_meta"]);
 
   let token = "";
   let dirty = false;
@@ -28,21 +28,10 @@ window.Store = (function () {
   let mem = null;
 
   function defaults() {
-    return {
-      profile: {
-        aName: "我", bName: "TA", startDate: "", meetDate: "",
-        cityA: "深圳", cityB: "南宁", petName: "小团子"
-      },
-      entries: [],
-      box: { date: "", index: -1, opened: false, doneDates: [] },
-      calm: [], // 只存本机
-      wishes: [],
-      pet: { fedDate: "", feedCount: 0, petSeq: 0, skin: "cream", gesture: null },
-      chess: null,
-      tasks: { truth: "", dare: "", intimate: "" },
-      _meta: {},
-      deleted: { entries: {}, wishes: {} }
-    };
+    const d = Merge.toShared({});
+    return Object.assign({}, d, {
+      calm: [] // 只存本机，绝不上云
+    });
   }
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -230,7 +219,7 @@ window.Store = (function () {
 
       Object.keys(oldMap).forEach(id => {
         if (!seen[id]) {
-          if (!api.d.deleted || typeof api.d.deleted !== "object") api.d.deleted = { entries: {}, wishes: {} };
+          if (!api.d.deleted || typeof api.d.deleted !== "object") api.d.deleted = {};
           if (!api.d.deleted[k]) api.d.deleted[k] = {};
           api.d.deleted[k][id] = now;
           listChanged = true;
@@ -305,7 +294,7 @@ window.Store = (function () {
           payload.profile = clone(remote.data.profile);
           payload._meta.profile = (remote.data._meta && remote.data._meta.profile) || 0;
         }
-        ["box", "pet", "chess", "tasks"].forEach(k => {
+        ["box", "pet", "chess", "tasks", "tacit", "rps", "presence"].forEach(k => {
           if (!localShared._meta[k] && remote.data[k] !== undefined) {
             payload[k] = clone(remote.data[k]);
             payload._meta[k] = (remote.data._meta && remote.data._meta[k]) || 0;
@@ -383,6 +372,13 @@ window.Store = (function () {
     pollTimer = null;
   }
 
+  function isRpsBothPicked() {
+    try {
+      const r = api.d && api.d.rps;
+      return !!(r && r.aPick !== -1 && r.bPick !== -1);
+    } catch (e) { return false; }
+  }
+
   function startPolling() {
     stopPolling();
     let lastRun = Date.now();
@@ -393,7 +389,9 @@ window.Store = (function () {
       const chessEl = document.getElementById("view-chess");
       const inChess = !!(chessEl && chessEl.classList.contains("is-active"));
       const hasPending = !!(api.d && api.d.chess && api.d.chess.pending);
-      const gap = (inChess || hasPending) ? 2000 : 4500;
+      const rpsEl = document.getElementById("rpsCard");
+      const inRps = !!(rpsEl && rpsEl.closest(".view.is-active") && !isRpsBothPicked());
+      const gap = (inChess || hasPending || inRps) ? 1800 : 3500;
       if (Date.now() - lastRun >= gap) {
         lastRun = Date.now();
         syncNow();
