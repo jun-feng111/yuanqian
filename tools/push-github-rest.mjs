@@ -1,11 +1,9 @@
-// 通过 api.github.com 的 Git Data API 推送代码（用于本机 github.com:443 被重置时兜底）
+// 当本机 github.com:443 被 SNI 重置、git push 直连失败时，通过 api.github.com 原样同步本地 git 提交。
+// 会逐个上传本地领先远端的 commit（blob -> tree -> commit 全部按原始 SHA 重建校验），
+// 最后快进 refs/heads/source，保证远端与本地 commit 哈希、历史完全一致。
 // 用法：node tools/push-github-rest.mjs
 import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ownerRepo = "jun-feng111/yuanqian";
 const API = `https://api.github.com/repos/${ownerRepo}`;
 
@@ -35,110 +33,136 @@ async function api(p, method = "GET", body) {
   return j;
 }
 
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+function gitBuf(...args) {
+  return execFileSync("git", args, { maxBuffer: 64 * 1024 * 1024 });
+}
+const git = (...args) => gitBuf(...args).toString("utf8").trim();
 
-async function blobB64(buf) {
-  return (await api("/git/blobs", "POST", { content: buf.toString("base64"), encoding: "base64" })).sha;
+function parsePerson(line) {
+  const m = line.match(/^(.*) <(.*)> (\d+) ([+-]\d{4})$/);
+  if (!m) throw new Error("无法解析 author/committer: " + line);
+  const [, name, email, ts, tz] = m;
+  const offsetMin = (tz[0] === "-" ? -1 : 1) * (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(3, 5)));
+  const d = new Date(Number(ts) * 1000 + offsetMin * 60000);
+  const pad = n => String(n).padStart(2, "0");
+  const iso = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}${tz.slice(0, 3)}:${tz.slice(3, 5)}`;
+  return { name, email, date: iso };
 }
 
-function fmtPerson(p) {
-  const iso = p.date;
-  const m = iso.match(/([+-]\d{2}):(\d{2})$/);
-  const tz = m ? `${m[1]}${m[2]}` : "+0000";
-  return `${p.name} <${p.email}> ${Math.floor(new Date(iso).getTime() / 1000)} ${tz}`;
-}
+async function uploadCommitChain(refName) {
+  const remoteRef = await api(`/git/refs/heads/${refName}`);
+  const remoteSha = remoteRef.object.sha;
+  const localHead = git("rev-parse", "HEAD");
 
-// ---------- 1. 推送 source 分支（对齐本地 HEAD 的 tree，不产生分叉） ----------
-const remoteRef = await api("/git/refs/heads/source");
-const remoteSha = remoteRef.object.sha;
-const localHead = git("rev-parse", "HEAD");
+  if (remoteSha === localHead) {
+    console.log(`${refName} 远端已与本地 HEAD 一致 (${localHead.slice(0, 7)})`);
+    return;
+  }
 
-if (remoteSha === localHead) {
-  console.log("source 远端已与本地 HEAD 一致");
-} else {
+  // 确认本地包含远端提交，可快进
+  try {
+    git("merge-base", "--is-ancestor", remoteSha, localHead);
+  } catch {
+    throw new Error(`本地 ${refName} 未包含远端提交 ${remoteSha.slice(0, 7)}，不能安全快进`);
+  }
+
   const remoteCommit = await api(`/git/commits/${remoteSha}`);
-  const remoteTree = await api(`/git/trees/${remoteCommit.tree.sha}?recursive=1`);
-  const remoteMap = new Map(remoteTree.tree.filter(t => t.type === "blob").map(t => [t.path, t.sha]));
+  const remoteTreeObj = await api(`/git/trees/${remoteCommit.tree.sha}?recursive=1`);
+  const knownBlobs = new Set(remoteTreeObj.tree.filter(t => t.type === "blob").map(t => t.sha));
 
-  const rawLs = execFileSync("git", ["ls-tree", "-z", "-r", "--full-tree", "HEAD"], { cwd: root });
-  const localTreeLines = rawLs.toString("utf8").split("\0").filter(Boolean);
-  const localPaths = new Set();
+  const commits = git("rev-list", "--reverse", `${remoteSha}..${localHead}`).split("\n").filter(Boolean);
+  console.log(`准备上传 ${commits.length} 个提交到 ${refName}...`);
+
+  for (const cSha of commits) {
+    const entries = [];
+    const rawLs = gitBuf("ls-tree", "-z", "-r", "--full-tree", cSha).toString("utf8").split("\0").filter(Boolean);
+    for (const line of rawLs) {
+      const tab = line.indexOf("\t");
+      const meta = line.slice(0, tab).split(" ");
+      const mode = meta[0], sha = meta[2];
+      const relPath = line.slice(tab + 1);
+      if (!knownBlobs.has(sha)) {
+        const content = gitBuf("cat-file", "blob", sha);
+        const rb = await api("/git/blobs", "POST", { content: content.toString("base64"), encoding: "base64" });
+        knownBlobs.add(rb.sha);
+      }
+      entries.push({ path: relPath, mode, type: "blob", sha });
+    }
+
+    const tree = await api("/git/trees", "POST", { tree: entries });
+    const expectedTree = git("rev-parse", `${cSha}^{tree}`);
+    if (tree.sha !== expectedTree) throw new Error(`tree SHA 不一致: ${tree.sha} vs ${expectedTree}`);
+
+    const rawC = gitBuf("cat-file", "commit", cSha).toString("utf8");
+    const sep = rawC.indexOf("\n\n");
+    const header = rawC.slice(0, sep);
+    let message = rawC.slice(sep + 2);
+    // GitHub 会把 message 规范为以单个换行结尾
+    const trimMsg = message.replace(/\n+$/, "");
+    const parents = header.split("\n").filter(l => l.startsWith("parent ")).map(l => l.slice(7));
+    const author = parsePerson(header.split("\n").find(l => l.startsWith("author ")).slice(7));
+    const committer = parsePerson(header.split("\n").find(l => l.startsWith("committer ")).slice(7));
+
+    let commit = await api("/git/commits", "POST", { message: trimMsg, tree: tree.sha, parents, author, committer });
+    if (commit.sha !== cSha) {
+      // 若尾换行差异导致不一致，尝试带尾换行的 message 重建并清理引用
+      const commit2 = await api("/git/commits", "POST", { message: trimMsg + "\n", tree: tree.sha, parents, author, committer });
+      if (commit2.sha !== cSha) {
+        throw new Error(`commit SHA 不一致：期望 ${cSha}，实际 ${commit.sha} / ${commit2.sha}`);
+      }
+      commit = commit2;
+    }
+    console.log(`  已原样上传提交 ${commit.sha.slice(0, 7)}`);
+  }
+
+  await api(`/git/refs/heads/${refName}`, "PATCH", { sha: localHead, force: false });
+  execFileSync("git", ["update-ref", `refs/remotes/origin/${refName}`, localHead]);
+  console.log(`${refName} 分支已成功快进推送到 GitHub -> ${localHead.slice(0, 7)}`);
+}
+
+async function updatePagesMain() {
+  const mainRef = await api("/git/refs/heads/main");
+  const mainBaseCommit = await api(`/git/commits/${mainRef.object.sha}`);
+  const pubDir = "public";
+  const files = gitBuf("-c", "core.quotePath=false", "ls-files", "public").toString("utf8").split("\n").filter(Boolean);
+  // git ls-files 只列被 git 跟踪的文件；public 下若有未跟踪文件则用文件系统遍历兜底
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const allRel = [];
+  (function walk(d) {
+    for (const n of fs.readdirSync(d)) {
+      const p = path.join(d, n);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else allRel.push(path.relative(".", p).replace(/\\/g, "/"));
+    }
+  })(pubDir);
+  void files;
+
   const entries = [];
-  for (const line of localTreeLines) {
-    const tab = line.indexOf("\t");
-    const meta = line.slice(0, tab).split(" ");
-    const mode = meta[0];
-    const sha = meta[2];
-    const relPath = line.slice(tab + 1);
-    localPaths.add(relPath);
-    if (remoteMap.get(relPath) !== sha) {
-      const contentBuf = execFileSync("git", ["cat-file", "blob", sha], { cwd: root });
-      const remoteBlobSha = await blobB64(contentBuf);
-      entries.push({ path: relPath, mode, type: "blob", sha: remoteBlobSha });
+  for (const rel of allRel) {
+    const buf = fs.readFileSync(rel);
+    const b = await api("/git/blobs", "POST", { content: buf.toString("base64"), encoding: "base64" });
+    entries.push({ path: rel.slice("public/".length), mode: "100644", type: "blob", sha: b.sha });
+  }
+  entries.push({ path: ".nojekyll", mode: "100644", type: "blob", content: "" });
+
+  // main 分支只放前端文件：基于 main 的树，替换 public 对应文件（删除远端多出的非 public 文件）
+  const curTree = await api(`/git/trees/${mainBaseCommit.tree.sha}?recursive=1`);
+  for (const t of curTree.tree) {
+    if (t.type === "blob" && !entries.some(e => e.path === t.path) && t.path !== ".nojekyll") {
+      entries.push({ path: t.path, mode: "100644", type: "blob", sha: null });
     }
   }
-  // 远端有、本地没有的文件标记删除
-  for (const p of remoteMap.keys()) {
-    if (!localPaths.has(p)) entries.push({ path: p, mode: "100644", type: "blob", sha: null });
-  }
 
-  const tree = await api("/git/trees", "POST", { base_tree: remoteCommit.tree.sha, tree: entries });
-  const expectedTree = git("rev-parse", "HEAD^{tree}");
-  if (tree.sha !== expectedTree) throw new Error(`tree 不一致：远端 ${tree.sha} vs 本地 ${expectedTree}`);
-
-  const localRaw = execFileSync("git", ["cat-file", "commit", "HEAD"], { cwd: root, encoding: "utf8" });
-  const message = localRaw.slice(localRaw.indexOf("\n\n") + 2).replace(/\n$/, "");
-  const commit = await api("/git/commits", "POST", {
-    message,
-    tree: tree.sha,
-    parents: [remoteSha],
-    author: (() => { const l = localRaw.split("\n").find(x => x.startsWith("author ")).slice(7).match(/^(.*) <(.*)> (\d+) ([+-]\d{4})$/); const d = new Date(Number(l[3]) * 1000 - (l[4][0] === "-" ? -1 : 1) * (Number(l[4].slice(1, 3)) * 60 + Number(l[4].slice(3, 5))) * 60000); return { name: l[1], email: l[2], date: d.toISOString().replace("Z", l[4].slice(0, 3) + ":" + l[4].slice(3, 5)) }; })()
+  const mainTree = await api("/git/trees", "POST", { base_tree: mainBaseCommit.tree.sha, tree: entries });
+  const mainCommit = await api("/git/commits", "POST", {
+    message: `update: 双人联机飞行棋前端 ${new Date().toISOString()}`,
+    tree: mainTree.sha,
+    parents: [mainRef.object.sha]
   });
-
-  // 本地按 GitHub 返回的精确元数据重建同一 commit 对象
-  const cm = commit.committer;
-  const rebuilt = `tree ${commit.tree.sha}\nparent ${commit.parents[0].sha}\nauthor ${fmtPerson(commit.author)}\ncommitter ${fmtPerson(cm)}\n\n${message}\n`;
-  const localSha = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], {
-    cwd: root, input: Buffer.from(rebuilt, "utf8"), encoding: "utf8"
-  }).trim();
-  if (localSha !== commit.sha) throw new Error(`本地重建 commit SHA 不一致: ${localSha} vs ${commit.sha}`);
-
-  await api("/git/refs/heads/source", "PATCH", { sha: commit.sha, force: false });
-  execFileSync("git", ["update-ref", "refs/heads/source", commit.sha], { cwd: root });
-  execFileSync("git", ["update-ref", "refs/remotes/origin/source", commit.sha], { cwd: root });
-  execFileSync("git", ["reset", "--mixed"], { cwd: root, stdio: "pipe" });
-  console.log(`source 分支已通过 REST API 推送成功 -> ${commit.sha.slice(0, 7)}`);
+  await api("/git/refs/heads/main", "PATCH", { sha: mainCommit.sha, force: false });
+  console.log(`main 分支（GitHub Pages 静态版）已更新 -> ${mainCommit.sha.slice(0, 7)}`);
 }
 
-// ---------- 2. 更新 main 分支（GitHub Pages 静态站：public/* + .nojekyll） ----------
-const mainRef = await api("/git/refs/heads/main");
-const mainBaseCommit = await api(`/git/commits/${mainRef.object.sha}`);
-const pubDir = path.join(root, "public");
-const files = [];
-(function walk(dir) {
-  for (const name of fs.readdirSync(dir)) {
-    const p = path.join(dir, name);
-    if (fs.statSync(p).isDirectory()) walk(p);
-    else files.push(p);
-  }
-})(pubDir);
-
-const entries = [];
-for (const f of files) {
-  entries.push({
-    path: path.relative(pubDir, f).replace(/\\/g, "/"),
-    mode: "100644",
-    type: "blob",
-    sha: await blobB64(fs.readFileSync(f))
-  });
-}
-entries.push({ path: ".nojekyll", mode: "100644", type: "blob", content: "" });
-
-const mainTree = await api("/git/trees", "POST", { base_tree: mainBaseCommit.tree.sha, tree: entries });
-const mainCommit = await api("/git/commits", "POST", {
-  message: `update: 双人联机飞行棋前端 ${new Date().toISOString()}`,
-  tree: mainTree.sha,
-  parents: [mainRef.object.sha]
-});
-await api("/git/refs/heads/main", "PATCH", { sha: mainCommit.sha, force: false });
-console.log(`main 分支（GitHub Pages 静态版）已通过 REST API 更新 -> ${mainCommit.sha.slice(0, 7)}`);
+await uploadCommitChain("source");
+await updatePagesMain();
