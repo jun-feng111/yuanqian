@@ -96,21 +96,14 @@ async function uploadCommitChain(refName) {
     const rawC = gitBuf("cat-file", "commit", cSha).toString("utf8");
     const sep = rawC.indexOf("\n\n");
     const header = rawC.slice(0, sep);
-    let message = rawC.slice(sep + 2);
-    // GitHub 会把 message 规范为以单个换行结尾
-    const trimMsg = message.replace(/\n+$/, "");
+    const message = rawC.slice(sep + 2);
     const parents = header.split("\n").filter(l => l.startsWith("parent ")).map(l => l.slice(7));
     const author = parsePerson(header.split("\n").find(l => l.startsWith("author ")).slice(7));
-    const committer = parsePerson(header.split("\n").find(l => l.startsWith("committer ")).slice(7));
+    const committer = parsePerson(header.split("\n").find(l => l.startsWith("committer ")).slice(10));
 
-    let commit = await api("/git/commits", "POST", { message: trimMsg, tree: tree.sha, parents, author, committer });
+    const commit = await api("/git/commits", "POST", { message, tree: tree.sha, parents, author, committer });
     if (commit.sha !== cSha) {
-      // 若尾换行差异导致不一致，尝试带尾换行的 message 重建并清理引用
-      const commit2 = await api("/git/commits", "POST", { message: trimMsg + "\n", tree: tree.sha, parents, author, committer });
-      if (commit2.sha !== cSha) {
-        throw new Error(`commit SHA 不一致：期望 ${cSha}，实际 ${commit.sha} / ${commit2.sha}`);
-      }
-      commit = commit2;
+      throw new Error(`commit SHA 不一致：期望 ${cSha}，实际 ${commit.sha}`);
     }
     console.log(`  已原样上传提交 ${commit.sha.slice(0, 7)}`);
   }
