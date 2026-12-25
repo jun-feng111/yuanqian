@@ -1,0 +1,20 @@
+{
+  "name": "我们的流水账",
+  "short_name": "流水账",
+  "description": "两个人的日常生活站：时光轴、每日盲盒、冷静室、愿望池、一起养的宠物和双人飞行棋。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fdf7f2",
+  "theme_color": "#fdf7f2",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

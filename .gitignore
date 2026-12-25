@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+.DS_Store
+Thumbs.db
+我的连接信息.txt
+.secret-tmp.txt
+
+pages-app/
+.pages-dist/

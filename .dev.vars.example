@@ -1,0 +1,3 @@
+# 复制本文件并改名为 .dev.vars，只用于本地 wrangler dev 测试
+# 线上部署请用 wrangler secret put ROOM_KEY，不要放在这里
+ROOM_KEY=local-test-password-2026

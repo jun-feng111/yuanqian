@@ -1,0 +1,16 @@
+{
+  "name": "weweb-couple",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "我们的流水账：Cloudflare Workers + D1 双人同步版",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "setup": "node tools/deploy.mjs",
+    "test": "node tools/test-merge.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>我们的流水账</title>
+<meta name="description" content="两个人的日常生活站：时光轴、每日盲盒、情绪冷静室、愿望池、一起养的宠物，还有一盘自定义任务的飞行棋。" />
+<meta name="theme-color" content="#fdf7f2" />
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%93%96%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="brand">
+      <span class="brand-mark">❦</span>
+      <span class="brand-text">我们的流水账</span>
+    </div>
+    <button class="sync-badge" id="syncBadge" title="同步状态，点这里去设置">本机模式</button>
+  </div>
+  <nav class="nav" id="nav" role="tablist" aria-label="主导航">
+    <button class="nav-item is-active" data-view="home" role="tab"><span class="nav-ico">⌂</span><span>首页</span></button>
+    <button class="nav-item" data-view="timeline" role="tab"><span class="nav-ico">❑</span><span>时光轴</span></button>
+    <button class="nav-item" data-view="box" role="tab"><span class="nav-ico">✧</span><span>盲盒</span></button>
+    <button class="nav-item" data-view="calm" role="tab"><span class="nav-ico">◌</span><span>冷静室</span></button>
+    <button class="nav-item" data-view="wish" role="tab"><span class="nav-ico">☆</span><span>愿望池</span></button>
+    <button class="nav-item" data-view="chess" role="tab"><span class="nav-ico">⚄</span><span>飞行棋</span></button>
+    <button class="nav-item" data-view="settings" role="tab"><span class="nav-ico">⚙</span><span>设置</span></button>
+  </nav>
+</header>
+
+<main class="main" id="main">
+
+  <!-- ============ 首页 ============ -->
+  <section class="view is-active" id="view-home">
+    <div class="hero card">
+      <p class="eyebrow">我们在一起已经</p>
+      <div class="daycount">
+        <span class="num" id="dayNum">—</span>
+        <span class="daycount-unit">天</span>
+      </div>
+      <p class="hero-sub" id="heroSub">在设置里填上你们的开始日期吧</p>
+      <div class="hero-foot">
+        <button class="btn btn-primary" id="btnWrite">留一句话</button>
+        <button class="btn btn-ghost" id="btnTodayBox">抽今天的盲盒</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card meet-card" id="meetCard">
+        <p class="eyebrow">下一次见面</p>
+        <p class="meet-num" id="meetNum">未设置</p>
+        <p class="muted" id="meetSub">在设置里填下次见面的日子</p>
+      </div>
+      <div class="card pet-card">
+        <div class="pet-stage" id="petStage">
+          <div class="pet" id="pet" data-mood="happy">
+            <span class="pet-ear l"></span><span class="pet-ear r"></span>
+            <span class="pet-eye l"></span><span class="pet-eye r"></span>
+            <span class="pet-mouth"></span>
+            <span class="pet-blush l"></span><span class="pet-blush r"></span>
+          </div>
+          <div class="pet-shadow"></div>
+        </div>
+        <div class="pet-info">
+          <p class="pet-name" id="petName">小团子</p>
+          <div class="bars">
+            <div class="bar"><span class="bar-label">饱腹</span><i class="bar-track"><b id="barFed"></b></i></div>
+            <div class="bar"><span class="bar-label">心情</span><i class="bar-track"><b id="barMood"></b></i></div>
+          </div>
+          <button class="btn btn-mini" id="btnFeed">喂一口</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card today-card">
+      <div class="card-head">
+        <h3>今日打卡</h3>
+        <span class="muted" id="todayDate"></span>
+      </div>
+      <div class="today-slots" id="todaySlots"></div>
+    </div>
+
+    <div class="card weather-card">
+      <div class="card-head">
+        <h3>双城天气</h3>
+        <button class="btn btn-mini btn-ghost" id="btnWeather">刷新</button>
+      </div>
+      <div class="weather-grid" id="weatherGrid">
+        <p class="muted">在设置里填上你们各自的城市，这里会显示实时天气。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 时光轴 ============ -->
+  <section class="view" id="view-timeline">
+    <div class="card composer">
+      <div class="card-head">
+        <h3>今天想留一句什么</h3>
+        <div class="who-switch" id="whoSwitch">
+          <button class="who is-active" data-who="a">我</button>
+          <button class="who" data-who="b">TA</button>
+        </div>
+      </div>
+      <div class="mood-row" id="moodRow"></div>
+      <textarea id="entryText" class="ta" rows="2" maxlength="120" placeholder="今天有一点…想记下来"></textarea>
+      <div class="composer-foot">
+        <label class="upload">
+          <input type="file" id="entryPhoto" accept="image/*" hidden />
+          <span class="upload-btn">＋ 配张图</span>
+          <span class="upload-name muted" id="photoName"></span>
+        </label>
+        <button class="btn btn-primary" id="btnSaveEntry">记下来</button>
+      </div>
+    </div>
+
+    <div class="timeline-head">
+      <h3>流 水 账</h3>
+      <span class="muted" id="entryCount"></span>
+    </div>
+    <div class="timeline" id="timeline"></div>
+  </section>
+
+  <!-- ============ 盲盒 ============ -->
+  <section class="view" id="view-box">
+    <div class="box-wrap">
+      <p class="eyebrow center">今天的双人小任务</p>
+      <div class="flip" id="flipCard">
+        <div class="flip-inner">
+          <div class="flip-face flip-back">
+            <span class="flip-glyph">✧</span>
+            <span class="flip-hint">点一下，抽今天的卡</span>
+          </div>
+          <div class="flip-face flip-front">
+            <span class="flip-tag" id="boxTag">默契</span>
+            <p class="flip-text" id="boxText">—</p>
+          </div>
+        </div>
+      </div>
+      <div class="box-actions">
+        <button class="btn btn-ghost" id="btnReroll">换一张</button>
+        <button class="btn btn-primary" id="btnBoxDone">做完了，打卡</button>
+      </div>
+    </div>
+    <div class="card streak-card">
+      <div class="card-head"><h3>盲盒记录</h3><span class="muted" id="boxStreak"></span></div>
+      <div class="dots" id="boxDots"></div>
+    </div>
+  </section>
+
+  <!-- ============ 冷静室 ============ -->
+  <section class="view" id="view-calm">
+    <div class="card calm-card">
+      <p class="eyebrow center">先不说话，先呼吸</p>
+      <div class="breath" id="breath">
+        <div class="breath-ring"></div>
+        <div class="breath-core"><span id="breathText">准备好了就开始</span></div>
+      </div>
+      <p class="calm-timer" id="calmTimer">03:00</p>
+      <div class="calm-actions">
+        <button class="btn btn-primary" id="btnBreath">开始 3 分钟</button>
+        <button class="btn btn-ghost" id="btnBreathStop" hidden>停下来</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>写下来，但不发出去</h3><span class="muted">只有你自己看得到</span></div>
+      <div class="chip-row" id="calmMoods"></div>
+      <textarea id="calmNote" class="ta" rows="4" placeholder="我现在其实是因为……"></textarea>
+      <div class="composer-foot">
+        <button class="btn btn-ghost" id="btnCalmSave">存进冷静室</button>
+        <button class="btn btn-primary" id="btnStep">做一张台阶卡</button>
+      </div>
+    </div>
+
+    <div class="card" id="stepCard" hidden>
+      <div class="card-head"><h3>台阶卡</h3><button class="btn btn-mini btn-ghost" id="btnCopyStep">复制</button></div>
+      <p class="step-text" id="stepText"></p>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>冷静记录</h3><span class="muted" id="calmCount"></span></div>
+      <div id="calmList"></div>
+    </div>
+  </section>
+
+  <!-- ============ 愿望池 ============ -->
+  <section class="view" id="view-wish">
+    <div class="card composer">
+      <div class="card-head"><h3>往池子里扔一个</h3><span class="muted" id="wishDoneCount"></span></div>
+      <div class="chip-row" id="wishCats"></div>
+      <div class="row-inline">
+        <input class="inp" id="wishText" maxlength="40" placeholder="想吃的店 / 想去的地方 / 想要的小东西" />
+        <select class="inp sel" id="wishWho"><option value="a">我</option><option value="b">TA</option></select>
+        <button class="btn btn-primary" id="btnAddWish">扔进去</button>
+      </div>
+    </div>
+    <div class="wish-filters" id="wishFilters"></div>
+    <div class="wish-list" id="wishList"></div>
+  </section>
+
+  <!-- ============ 飞行棋 ============ -->
+  <section class="view" id="view-chess">
+    <div class="chess-top card">
+      <div class="players">
+        <div class="player" id="pA"><span class="dot dot-a"></span><span class="pname" id="pAName">我</span><span class="ppos" id="pAPos">第 0 格</span></div>
+        <div class="vs">VS</div>
+        <div class="player" id="pB"><span class="dot dot-b"></span><span class="pname" id="pBName">TA</span><span class="ppos" id="pBPos">第 0 格</span></div>
+      </div>
+      <p class="turn-line" id="turnLine">轮到我掷骰子</p>
+      <div class="dice-row">
+        <div class="die" id="die" data-face="1" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <button class="btn btn-primary" id="btnRoll">掷 骰 子</button>
+        <button class="btn btn-ghost btn-mini" id="btnChessReset">重开一局</button>
+      </div>
+    </div>
+
+    <div class="board" id="board" aria-label="飞行棋棋盘"></div>
+
+    <div class="card log-card">
+      <div class="card-head"><h3>本局记录</h3></div>
+      <ol class="log" id="chessLog"></ol>
+    </div>
+  </section>
+
+  <!-- ============ 设置 ============ -->
+  <section class="view" id="view-settings">
+    <div class="card">
+      <div class="card-head"><h3>你们</h3></div>
+      <div class="form-grid">
+        <label class="field"><span>我的名字</span><input class="inp" id="setAName" maxlength="8" /></label>
+        <label class="field"><span>TA 的名字</span><input class="inp" id="setBName" maxlength="8" /></label>
+        <label class="field"><span>在一起的第一天</span><input class="inp" id="setStart" type="date" /></label>
+        <label class="field"><span>下次见面</span><input class="inp" id="setMeet" type="date" /></label>
+        <label class="field"><span>我的城市</span><input class="inp" id="setCityA" maxlength="12" placeholder="深圳" /></label>
+        <label class="field"><span>TA 的城市</span><input class="inp" id="setCityB" maxlength="12" placeholder="南宁" /></label>
+        <label class="field"><span>宠物名字</span><input class="inp" id="setPetName" maxlength="8" /></label>
+      </div>
+      <button class="btn btn-primary" id="btnSaveProfile">保存</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>飞行棋任务库</h3><span class="muted">每行一条，留空就用默认的</span></div>
+      <label class="field"><span>真心话</span><textarea class="ta" id="setTruth" rows="4" placeholder="默认任务够用的话就不用填"></textarea></label>
+      <label class="field"><span>大冒险</span><textarea class="ta" id="setDare" rows="4"></textarea></label>
+      <label class="field"><span>亲密任务</span><textarea class="ta" id="setIntimate" rows="4"></textarea></label>
+      <button class="btn btn-primary" id="btnSaveTasks">保存任务库</button>
+    </div>
+
+    <div class="card" id="syncCard">
+      <div class="card-head"><h3>双人同步</h3><span class="muted" id="syncStateText">未连接云端</span></div>
+      <p class="muted small">连接后，时光轴、愿望池、盲盒、宠物、飞行棋和资料会在两台手机间自动同步。冷静室里写给自己的话只留在这台设备，不会上云。</p>
+      <div class="row-inline" style="margin-top:14px">
+        <input class="inp" id="syncPass" type="password" autocomplete="current-password" placeholder="输入你们俩的同步口令" />
+        <button class="btn btn-primary" id="btnSyncLogin">连接</button>
+      </div>
+      <div class="hero-foot" style="margin-top:12px">
+        <button class="btn btn-ghost btn-mini" id="btnSyncNow">立即同步</button>
+        <button class="btn btn-ghost btn-mini" id="btnSyncLogout">断开这台设备</button>
+      </div>
+      <p class="muted small" id="syncDetail" style="margin:10px 0 0"></p>
+      <details class="adv" style="margin-top:12px">
+        <summary class="muted small">高级选项：接口地址（一般不用填）</summary>
+        <input class="inp" id="syncApiBase" style="margin-top:8px" placeholder="留空 = 使用当前网站同源接口" />
+      </details>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>数据</h3></div>
+      <p class="muted small" id="dataHint">未连接同步时，内容只存在这台设备的浏览器里。清缓存或换设备前建议导出备份。</p>
+      <div class="hero-foot">
+        <button class="btn btn-ghost" id="btnExport">导出备份</button>
+        <button class="btn btn-ghost" id="btnImport">导入备份</button>
+        <button class="btn btn-danger" id="btnWipe">清空全部</button>
+      </div>
+      <input type="file" id="importFile" accept="application/json" hidden />
+    </div>
+  </section>
+
+</main>
+
+<!-- 通用弹层 -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-panel" id="modalPanel">
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="js/data.js"></script>
+<script src="js/merge.js"></script>
+<script src="js/store.js"></script>
+<script src="js/core.js"></script>
+<script src="js/timeline.js"></script>
+<script src="js/box.js"></script>
+<script src="js/calm.js"></script>
+<script src="js/wish.js"></script>
+<script src="js/pet.js"></script>
+<script src="js/chess.js"></script>
+</body>
+</html>

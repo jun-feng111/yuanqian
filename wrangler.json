@@ -1,0 +1,21 @@
+{
+  "name": "yuanqian",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-25",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ],
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "weweb-db",
+      "database_id": "a26e1d0a-cfe0-4372-8876-ec82ee66bd01"
+    }
+  ]
+}

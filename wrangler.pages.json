@@ -1,0 +1,12 @@
+{
+  "compatibility_date": "2026-12-25",
+  "pages_build_output_dir": "./.pages-dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "a26e1d0a-cfe0-4372-8876-ec82ee66bd01",
+      "database_name": "weweb-db"
+    }
+  ],
+  "name": "yuanqian-pages"
+}
