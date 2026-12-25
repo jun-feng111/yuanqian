@@ -60,7 +60,8 @@ if (remoteSha === localHead) {
   const remoteTree = await api(`/git/trees/${remoteCommit.tree.sha}?recursive=1`);
   const remoteMap = new Map(remoteTree.tree.filter(t => t.type === "blob").map(t => [t.path, t.sha]));
 
-  const localTreeLines = git("ls-tree", "-r", "--full-tree", "HEAD").split("\n").filter(Boolean);
+  const rawLs = execFileSync("git", ["ls-tree", "-z", "-r", "--full-tree", "HEAD"], { cwd: root });
+  const localTreeLines = rawLs.toString("utf8").split("\0").filter(Boolean);
   const localPaths = new Set();
   const entries = [];
   for (const line of localTreeLines) {
