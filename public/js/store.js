@@ -292,6 +292,9 @@ window.Store = (function () {
       // 全新手机首次连接且本机没有任何日记/愿望：直接采用云端数据，不覆盖 TA 的资料
       firstMerge = false;
       result = { version: remote.version, data: remote.data, updatedAt: remote.updatedAt };
+    } else if (!dirty && !firstMerge) {
+      // 本地没有未上传修改：直接拉取云端结果，省去一次写库（飞行棋轮询更轻量）
+      result = { version: remote.version, data: remote.data, updatedAt: remote.updatedAt };
     } else {
       const localShared = Merge.toShared(api.d);
       const payload = Merge.mergeShared(remote.data, localShared);
@@ -382,12 +385,20 @@ window.Store = (function () {
 
   function startPolling() {
     stopPolling();
+    let lastRun = Date.now();
+    // 每秒检查一次是否到轮询时间：飞行棋页或有未结算棋步时 2 秒一次，平时 15 秒一次。
+    // 弹窗打开时仍继续后台拉取（页面 DOM 有 weweb:applied 的弹窗保护，不会被重绘打断）。
     pollTimer = setInterval(() => {
-      if (!token || document.hidden) return;
-      const modal = document.getElementById("modal");
-      if (modal && !modal.hidden) return;
-      syncNow();
-    }, 15000);
+      if (!token || document.hidden) { lastRun = Date.now(); return; }
+      const chessEl = document.getElementById("view-chess");
+      const inChess = !!(chessEl && chessEl.classList.contains("is-active"));
+      const hasPending = !!(api.d && api.d.chess && api.d.chess.pending);
+      const gap = (inChess || hasPending) ? 2000 : 15000;
+      if (Date.now() - lastRun >= gap) {
+        lastRun = Date.now();
+        syncNow();
+      }
+    }, 1000);
   }
 
   const api = {
@@ -445,6 +456,12 @@ window.Store = (function () {
       setDirty(true);
       schedulePush();
       return true;
+    },
+
+    saveNow() {
+      api.save();
+      clearTimeout(pushTimer);
+      return syncNow();
     },
 
     isMemoryOnly() { return memoryOnly; },

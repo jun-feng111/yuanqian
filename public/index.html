@@ -211,7 +211,19 @@
         <div class="vs">VS</div>
         <div class="player" id="pB"><span class="dot dot-b"></span><span class="pname" id="pBName">TA</span><span class="ppos" id="pBPos">第 0 格</span></div>
       </div>
+      <div class="side-row">
+        <span class="side-tip">这台手机我是</span>
+        <button type="button" class="side-chip is-active" id="sideA">蓝棋</button>
+        <button type="button" class="side-chip" id="sideB">粉棋</button>
+      </div>
       <p class="turn-line" id="turnLine">轮到我掷骰子</p>
+      <div class="pending-banner" id="pendingBanner" hidden>
+        <span class="pending-banner-text" id="pendingBannerText">有未完成的任务卡</span>
+        <span class="pending-banner-actions">
+          <button type="button" class="btn btn-mini btn-primary" id="btnOpenPending">查看</button>
+          <button type="button" class="btn btn-mini btn-ghost" id="btnSkipPending">跳过</button>
+        </span>
+      </div>
       <div class="dice-row">
         <div class="die" id="die" data-face="1" aria-live="polite"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <button class="btn btn-primary" id="btnRoll">掷 骰 子</button>

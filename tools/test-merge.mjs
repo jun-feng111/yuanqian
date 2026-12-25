@@ -191,4 +191,74 @@ await test("静态资源：非 /api 路径回落到 ASSETS", async () => {
   assert.equal(r.text, "STATIC_OK");
 });
 
+await test("飞行棋：toShared 保留 seq 与 pending 卡片字段、剔除多余字段", () => {
+  const s = M.toShared({
+    chess: {
+      a: 2, b: 5, turn: "a", over: false, log: ["开局"], seq: 12, hacker: "drop-me",
+      pending: {
+        id: "m123abc", creator: "devA", who: "a", dice: 4,
+        startA: 2, startB: 5, landA: 6, landB: 5, finalA: 6, finalB: 5,
+        hasCard: true, cardEyebrow: "大冒险 · 第 6 格", cardTitle: "夸对方三句", cardKind: "task",
+        win: false, winner: null, nextTurn: "b", nextExtra: false,
+        logs: ["A 掷出 4"], createdAt: 1700000000000, evil: "drop-too"
+      }
+    }
+  });
+  assert.equal(s.chess.seq, 12);
+  assert.equal(s.chess.hacker, undefined);
+  assert.equal(s.chess.pending.id, "m123abc");
+  assert.equal(s.chess.pending.dice, 4);
+  assert.equal(s.chess.pending.cardTitle, "夸对方三句");
+  assert.equal(s.chess.pending.evil, undefined);
+});
+
+await test("飞行棋：mergeShared 优先按 seq 大者胜，即使旧 seq 的时间戳更大也不回滚", () => {
+  // A 是旧 pending（seq 10 但时间戳很新 99999），B 是已结算（seq 11 但本地时间戳较小 50000）
+  const a = { chess: { a: 0, b: 0, turn: "a", seq: 10, pending: { id: "move001" } }, _meta: { chess: 99999 } };
+  const b = { chess: { a: 4, b: 0, turn: "b", seq: 11, pending: null }, _meta: { chess: 50000 } };
+  const m1 = M.mergeShared(a, b);
+  assert.equal(m1.chess.seq, 11);
+  assert.equal(m1.chess.a, 4);
+  assert.equal(m1.chess.pending, null);
+  const m2 = M.mergeShared(b, a); // 换个顺序也必须收敛到同一结果
+  assert.equal(m2.chess.seq, 11);
+  assert.equal(m2.chess.a, 4);
+});
+
+await test("飞行棋：两台手机同时点「做完了」，服务端结算结果一致且不丢步骤", async () => {
+  const seqBase = 500;
+  await api("PUT", "/api/state", {
+    data: {
+      chess: {
+        a: 0, b: 0, turn: "a", over: false, log: [], seq: seqBase,
+        pending: {
+          id: "raceMove01", creator: "devA", who: "a", dice: 6,
+          startA: 0, startB: 0, landA: 6, landB: 0, finalA: 6, finalB: 0,
+          hasCard: true, cardEyebrow: "真心话", cardTitle: "说出初印象", cardKind: "task",
+          win: false, winner: null, nextTurn: "b", nextExtra: false,
+          logs: ["A 掷出 6"], createdAt: Date.now()
+        }
+      },
+      _meta: { chess: 1000 }
+    }
+  }, token);
+
+  const settledShared = M.toShared({
+    chess: { a: 6, b: 0, turn: "b", over: false, log: ["A 掷出 6"], seq: seqBase + 1, pending: null }
+  });
+  // A 推结算，B 这时推自己手里的旧 pending（seq 更小）
+  const [rA, rB] = await Promise.all([
+    api("PUT", "/api/state", { data: settledShared }, token),
+    api("PUT", "/api/state", {
+      data: M.toShared({ chess: { a: 0, b: 0, turn: "a", seq: seqBase, pending: { id: "raceMove01" } } })
+    }, token)
+  ]);
+  assert.equal(rA.status, 200);
+  assert.equal(rB.status, 200);
+  const got = await api("GET", "/api/state", undefined, token);
+  assert.equal(got.json.data.chess.pending, null, "旧 pending 不会覆盖已结算结果");
+  assert.equal(got.json.data.chess.a, 6);
+  assert.equal(got.json.data.chess.turn, "b");
+});
+
 console.log("\n全部通过：" + passed + " 项测试");

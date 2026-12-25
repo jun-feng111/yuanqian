@@ -15,6 +15,30 @@
   function stamp(it) { return num(it && (it.updatedAt || it.ts), 0); }
   function metaOf(d, k) { return (d && d._meta && num(d._meta[k], 0)) || 0; }
 
+  function cleanPending(p) {
+    if (!isObj(p) || !cleanId(p.id)) return null;
+    const pos = v => Math.max(0, Math.min(34, Math.round(num(v, 0))));
+    return {
+      id: cleanId(p.id),
+      creator: str(p.creator, 60),
+      who: p.who === "b" ? "b" : "a",
+      dice: Math.max(1, Math.min(6, Math.round(num(p.dice, 1)))),
+      startA: pos(p.startA), startB: pos(p.startB),
+      landA: pos(p.landA), landB: pos(p.landB),
+      finalA: pos(p.finalA), finalB: pos(p.finalB),
+      hasCard: !!p.hasCard,
+      cardEyebrow: str(p.cardEyebrow, 80),
+      cardTitle: str(p.cardTitle, 300),
+      cardKind: str(p.cardKind, 20),
+      win: !!p.win,
+      winner: p.winner === "b" ? "b" : p.winner === "a" ? "a" : null,
+      nextTurn: p.nextTurn === "b" ? "b" : "a",
+      nextExtra: !!p.nextExtra,
+      logs: (Array.isArray(p.logs) ? p.logs : []).slice(-12).map(s => str(s, 300)),
+      createdAt: num(p.createdAt, 0)
+    };
+  }
+
   function cleanId(v) {
     const s = String(v || "");
     return /^[A-Za-z0-9_-]{4,80}$/.test(s) ? s : "";
@@ -101,7 +125,10 @@
         turn: ch.turn === "b" ? "b" : "a",
         over: !!ch.over,
         winner: ch.winner === "b" ? "b" : ch.winner === "a" ? "a" : undefined,
-        log: (Array.isArray(ch.log) ? ch.log : []).slice(-60).map(s => str(s, 300))
+        log: (Array.isArray(ch.log) ? ch.log : []).slice(-60).map(s => str(s, 300)),
+        dice: Math.max(1, Math.min(6, Math.round(num(ch.dice, 1)))),
+        seq: num(ch.seq, 0),
+        pending: cleanPending(ch.pending)
       };
     } else {
       out.chess = null;
@@ -153,6 +180,20 @@
     SCALARS.forEach(k => {
       const ta = metaOf(a, k);
       const tb = metaOf(b, k);
+      if (k === "chess") {
+        // 棋局优先按逻辑序号 seq 合并（防两台手机时间偏差导致旧棋步覆盖新棋步），seq 相同再比时间戳
+        if (a.chess && !b.chess) {
+          out.chess = clone(a.chess); out._meta.chess = ta;
+        } else if (!a.chess || !b.chess) {
+          out.chess = clone(b.chess || null); out._meta.chess = b.chess ? tb : ta;
+        } else {
+          const sa = num(a.chess.seq, 0), sb = num(b.chess.seq, 0);
+          const takeB = sa !== sb ? (sb > sa) : (tb >= ta);
+          out.chess = clone(takeB ? b.chess : a.chess);
+          out._meta.chess = takeB ? tb : ta;
+        }
+        return;
+      }
       if (b[k] !== null && (tb >= ta || a[k] === undefined || a[k] === null)) {
         out[k] = clone(b[k]);
         out._meta[k] = tb;

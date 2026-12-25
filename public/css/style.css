@@ -546,3 +546,23 @@ body{
   .nav-item.is-active{background:var(--blush-soft); color:var(--rose-deep)}
   .toast{bottom:88px}
 }
+
+/* ---------- 双人联机飞行棋：身份选择与待办卡片条 ---------- */
+.side-row{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.side-tip{font-size:12px;color:var(--ink-3)}
+.side-chip{
+  font-family:var(--sans);font-size:12px;line-height:1;padding:6px 12px;border-radius:999px;
+  border:1px solid var(--line-strong);background:var(--paper);color:var(--ink-2);cursor:pointer;
+  transition:all .15s ease;
+}
+.side-chip.is-active{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:600}
+.side-chip#sideB.is-active{background:var(--rose);border-color:var(--rose)}
+.side-chip:hover{filter:brightness(.96)}
+.pending-banner{
+  margin-top:10px;padding:9px 12px;border-radius:var(--r-sm);
+  background:var(--blush-soft);border:1px solid var(--blush);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--ink);
+}
+.pending-banner-text{flex:1;min-width:120px;font-weight:600}
+.pending-banner-actions{display:inline-flex;gap:6px;align-items:center}
+#view-chess .turn-line{margin-top:8px}
