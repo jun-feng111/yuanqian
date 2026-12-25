@@ -20,6 +20,9 @@ try {
   git commit -m "update: 更新前端页面 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-Null
   git remote add origin $repoUrl
   git push -u origin main --force
+  if ($LASTEXITCODE -ne 0) {
+    throw "git push 失败（exit code $LASTEXITCODE）。如果是 github.com 连接超时/被重置，可改用：node tools\push-github-rest.mjs"
+  }
 } finally {
   Pop-Location
 }
